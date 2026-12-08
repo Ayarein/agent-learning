@@ -36,7 +36,6 @@ tool_dict = {t.name: t for t in tools}
 # 第一次调用：模型决定是否调用工具以及调用什么工具
 messages = [HumanMessage(content="我的电脑状态怎么样")]
 resp = llm_with_tools.invoke(messages)
-print(resp.tool_calls)
 
 # 第二次调用：把要调用的工具填回上下文，再传给模型
 if resp.tool_calls:
@@ -47,7 +46,7 @@ if resp.tool_calls:
         if tool_found:
             result = tool_found.invoke(call["args"])
         else:
-            result = f"未能找到工具：{call["name"]}"
+            result = f"未能找到工具：{call['name']}"
         messages.append(ToolMessage(content=result, tool_call_id = call["id"]))
 
     final = llm_with_tools.invoke(messages)
