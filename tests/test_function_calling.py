@@ -37,19 +37,25 @@ tool_dict = {t.name: t for t in tools}
 messages = [HumanMessage(content="我的电脑状态怎么样")]
 resp = llm_with_tools.invoke(messages)
 
-# 第二次调用：把要调用的工具填回上下文，再传给模型
+# 执行工具并将工具执行结果填回上下文，再进行第二次调用让模型汇总分析
 if resp.tool_calls:
     print(resp.tool_calls) # 检查调用了几个tools
     messages.append(resp)
     for call in resp.tool_calls:
         tool_found = tool_dict.get(call["name"])
         if tool_found:
-            result = tool_found.invoke(call["args"])
+            result = tool_found.invoke(call["args"]) # 工具的代码执行
         else:
             result = f"未能找到工具：{call['name']}"
         messages.append(ToolMessage(content=result, tool_call_id = call["id"]))
 
-    final = llm_with_tools.invoke(messages)
-    print(final.content)
+    #final = llm_with_tools.invoke(messages)
+    #print(final.content)
+
+    # 流式输出
+    for chunk in llm_with_tools.stream(messages):
+        if chunk.content:
+            print(chunk.content, end="", flush=True)
+    print()
 else:
     print(resp.content)
