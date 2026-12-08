@@ -11,19 +11,43 @@ def get_memory_usage() -> str:
     import psutil
     return f"内存占用{psutil.virtual_memory().percent}%"
 
-tools = [get_memory_usage]
+@tool
+def get_cpu_percent() -> str:
+    """查询cpu使用率"""
+    import psutil
+    return f"cpu占用{psutil.cpu_percent(interval=1)}%"
+
+@tool
+def get_disk_usage() -> str:
+    """查询C盘情况"""
+    import psutil
+    usage = psutil.disk_usage("C:\\")
+    used_gb = usage.used / (1024 ** 3)
+    total_gb = usage.total / (1024 ** 3)
+    return f"C盘占用{usage.percent}%（已用{used_gb:.1f}GB / 共{total_gb:.1f}GB）"
+
+tools = [get_memory_usage, get_cpu_percent, get_disk_usage]
 llm_with_tools = llm.bind_tools(tools) # 把工具说明书给模型
 
+# 建一个字典 {工具名: 工具对象}
+tool_dict = {t.name: t for t in tools}
+
+
 # 第一次调用：模型决定是否调用工具以及调用什么工具
-messages = [HumanMessage(content="我电脑内存占了多少？")]
+messages = [HumanMessage(content="我的电脑状态怎么样")]
 resp = llm_with_tools.invoke(messages)
 print(resp.tool_calls)
 
 # 第二次调用：把要调用的工具填回上下文，再传给模型
 if resp.tool_calls:
+    print(resp.tool_calls) # 检查调用了几个tools
     messages.append(resp)
     for call in resp.tool_calls:
-        result = get_memory_usage.invoke(call["args"])
+        tool_found = tool_dict.get(call["name"])
+        if tool_found:
+            result = tool_found.invoke(call["args"])
+        else:
+            result = f"未能找到工具：{call["name"]}"
         messages.append(ToolMessage(content=result, tool_call_id = call["id"]))
 
     final = llm_with_tools.invoke(messages)
