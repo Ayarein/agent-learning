@@ -1,6 +1,9 @@
 from langchain_core.tools import tool
 from langchain_core.messages import ToolMessage, SystemMessage, HumanMessage, AIMessage
+from src.core.llm import LLMManager
 
+manager = LLMManager()
+llm = manager.get_local_main_model()
 
 @tool
 def get_memory_usage() -> str:
@@ -17,10 +20,13 @@ resp = llm_with_tools.invoke(messages)
 print(resp.tool_calls)
 
 # 第二次调用：把要调用的工具填回上下文，再传给模型
-messages.append(resp)
-for call in resp.tool_calls:
-    result = get_memory_usage.invoke(call["args"])
-    messages.append(ToolMessage(content=result, tool_call_id = call["id"]))
+if resp.tool_calls:
+    messages.append(resp)
+    for call in resp.tool_calls:
+        result = get_memory_usage.invoke(call["args"])
+        messages.append(ToolMessage(content=result, tool_call_id = call["id"]))
 
-final = llm_with_tools.invoke(messages)
-print(final.content)
+    final = llm_with_tools.invoke(messages)
+    print(final.content)
+else:
+    print(resp.content)
