@@ -1,7 +1,7 @@
 from langchain_core.tools import tool
 from langchain_core.messages import ToolMessage, SystemMessage, HumanMessage, AIMessage
 from src.core.llm import LLMManager
-from src.tools.create_tools import generate_email
+from src.tools.create_tools import generate_email, generate_meeting_notice
 
 
 llm = LLMManager().get_local_main_model()
@@ -27,7 +27,7 @@ def get_disk_usage() -> str:
     total_gb = usage.total / (1024 ** 3)
     return f"C盘占用{usage.percent}%（已用{used_gb:.1f}GB / 共{total_gb:.1f}GB）"
 
-tools = [get_memory_usage, get_cpu_percent, get_disk_usage, generate_email]
+tools = [get_memory_usage, get_cpu_percent, get_disk_usage, generate_email, generate_meeting_notice]
 llm_with_tools = llm.bind_tools(tools) # 把工具说明书给模型
 
 # 建一个字典 {工具名: 工具对象}
@@ -35,7 +35,7 @@ tool_dict = {t.name: t for t in tools}
 
 
 # 第一次调用：模型决定是否调用工具以及调用什么工具
-messages = [HumanMessage(content="帮我向IT部门写一封邮件汇报我的电脑的基本情况")]
+messages = [HumanMessage(content="帮我写个会议通知，明天下午两点在A302开项目复盘会，参会的是研发和测试团队，议程包括进度同步和风险排查")]
 
 while True:
 
