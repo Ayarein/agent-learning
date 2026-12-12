@@ -1,19 +1,42 @@
 from src.tools.tool_disk_check import check_disk_usage
 from src.core.llm import LLMManager
 from langchain.agents import create_agent
+from langchain.agents.middleware import wrap_model_call, ModelRequest, ModelResponse
 
 
 # 定义工具列表
 tools = [check_disk_usage]
 
 # 定义大模型
-llm = LLMManager().get_local_main_model()
+larger_llm = LLMManager().get_local_main_model()
+small_llm = LLMManager().get_local_small_model()
+
+# 创建动态模型选择中间件（核心：运行时切换模型）
+@wrap_model_call
+def dynamic_model_middleware(request: ModelRequest, handler) -> ModelResponse:
+    # 从请求状态中获取对话消息数量
+    message_count = len(request.state.get("messages", []))
+
+    # 逻辑：消息数＞2时用进阶模型，否则用轻量模型
+    if message_count > 2:
+        # request.model = larger_llm
+        request = request.override(model=larger_llm)
+        print(f"[wrap_model_call] 当前消息数={message_count} -> 使用模型: {request.model.model}")
+    else:
+        # request.model = small_llm
+        request = request.override(model=small_llm)
+        print(f"[wrap_model_call] 当前消息数={message_count} -> 使用模型: {request.model.model}")
+    
+    # 继续处理请求
+    return handler(request)
 
 # 定义agent
 agent = create_agent(
-    model=llm,
-    tools=tools
+    model=small_llm,
+    tools=tools,
+    middleware=[dynamic_model_middleware]
 )
+
 
 print("用户提问：帮我查一下D盘还剩多少空间,够不够再拉一个10GB的本地大模型?")
 result = agent.invoke(
