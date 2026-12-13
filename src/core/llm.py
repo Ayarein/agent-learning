@@ -1,5 +1,6 @@
 from src.config import settings
 from langchain_ollama import ChatOllama
+from langchain_openai import ChatOpenAI
 
 class LLMManager:
     """大模型管理类"""
