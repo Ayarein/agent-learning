@@ -10,3 +10,4 @@ venv/
 # 编辑器与环境变量
 .vscode/
 .env
+memory_test.db
