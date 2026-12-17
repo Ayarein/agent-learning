@@ -101,6 +101,16 @@ class RAGEngine:
             return {"status": "failed", "error": "文档内容为空或解析失败"}
         return self.process_text(text, kb_id, filename)
 
+    def delete_document(self, doc_id: str, kb_id:str = "default") -> Dict:
+        """按照文档id删除知识库中该文档的全部切片"""
+        collection = self.get_collection(kb_id)
+        res = collection.get(where={"doc_id": doc_id})
+        ids = res.get("ids", [])
+        if not ids:
+            return {"status": "not_found", "deleted_count": 0}
+        collection.delete(ids = ids)
+        return {"status": "deleted", "deleted_count": len(ids)}
+
     def retrieve(self, query: str, kb_id: str, top_k: int = 5) -> List[Dict]:
         try:
             collection = self.get_collection(kb_id)
@@ -142,7 +152,7 @@ class RAGEngine:
 
         回答:
         """
-        llm = LLMManager().get_local_main_model(streaming=False)
+        llm = LLMManager().get_local_main_model()
         response = llm.invoke(prompt)
         return {
             "answer": response.content,
