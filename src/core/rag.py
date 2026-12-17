@@ -1,0 +1,153 @@
+"""
+RAG检索增强生成引擎
+负责文档处理、向量存储、检索、生成的完整流程
+"""
+import os
+import uuid
+from typing import List, Dict
+import chromadb
+from langchain_ollama import OllamaEmbeddings
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from src.config.settings import settings
+from src.core.llm import LLMManager
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+class RAGEngine:
+    """RAG引擎：单例模式"""
+
+    _instance = None
+    _client = None
+    _embeddings = None
+    _text_splitter = None
+
+    def __new__(cls):
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    def __init__(self):
+        if self._client is None:
+            self._client = chromadb.PersistentClient(path=settings.chroma_persist_dir)
+            self._embeddings = OllamaEmbeddings(
+                base_url=settings.ollama_base_url,
+                model=settings.embedding_model
+            )
+            self._text_splitter = RecursiveCharacterTextSplitter(
+                chunk_size=500,
+                chunk_overlap=50,
+                separators=["\n\n", "\n", "。", "！", "？", "；", ".", "!", "?", ";", " ", ""]
+            )
+
+    def get_collection(self, kb_id: str):
+        return self._client.get_or_create_collection(name=f"kb_{kb_id}")
+
+    def _parse_file(self, file_path: str) -> str:
+        """解析文档，优先unstructured，失败降级到pypdf/docx纯文本"""
+        ext = os.path.splitext(file_path)[1].lower()
+        try:
+            from unstructured.partition.auto import partition
+            elements = partition(filename=file_path)
+            return "\n\n".join([str(el) for el in elements])
+        except ImportError:
+            logger.warning("unstructured未安装，使用基础解析")
+        except Exception as e:
+            logger.warning(f"unstructured解析失败，使用基础解析: {e}")
+
+        # 降级解析
+        try:
+            if ext == ".pdf":
+                from pypdf import PdfReader
+                reader = PdfReader(file_path)
+                return "\n".join([page.extract_text() or "" for page in reader.pages])
+            elif ext in [".docx", ".doc"]:
+                import docx
+                doc = docx.Document(file_path)
+                return "\n".join([p.text for p in doc.paragraphs])
+            elif ext == ".txt":
+                with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+                    return f.read()
+            else:
+                with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
+                    return f.read()
+        except Exception as e:
+            logger.error(f"文档解析失败: {e}")
+            return ""
+
+    def add_document(self, text: str, kb_id: str = "default", filename: str = "direct_input") -> Dict:
+        """直接添加文本到知识库"""
+        return self.process_text(text, kb_id, filename)
+
+    def process_text(self, text: str, kb_id: str, filename: str) -> Dict:
+        try:
+            chunks = self._text_splitter.split_text(text)
+            if not chunks:
+                return {"status": "failed", "error": "文档内容为空"}
+            embeddings = self._embeddings.embed_documents(chunks)
+            collection = self.get_collection(kb_id)
+            doc_id = str(uuid.uuid4())
+            metadatas = [{"source": filename, "chunk_index": i, "doc_id": doc_id} for i in range(len(chunks))]
+            ids = [f"{doc_id}_chunk_{i}" for i in range(len(chunks))]
+            collection.add(documents=chunks, embeddings=embeddings, metadatas=metadatas, ids=ids)
+            return {"status": "completed", "chunk_count": len(chunks), "doc_id": doc_id}
+        except Exception as e:
+            return {"status": "failed", "error": str(e)}
+
+    def process_document(self, file_path: str, kb_id: str, filename: str) -> Dict:
+        text = self._parse_file(file_path)
+        if not text.strip():
+            return {"status": "failed", "error": "文档内容为空或解析失败"}
+        return self.process_text(text, kb_id, filename)
+
+    def retrieve(self, query: str, kb_id: str, top_k: int = 5) -> List[Dict]:
+        try:
+            collection = self.get_collection(kb_id)
+            if collection.count() == 0:
+                return []
+            query_embedding = self._embeddings.embed_query(query)
+            results = collection.query(query_embeddings=[query_embedding], n_results=top_k)
+            docs = []
+            if results['documents'] and results['documents'][0]:
+                for i, doc in enumerate(results['documents'][0]):
+                    metadata = results['metadatas'][0][i] if results['metadatas'] else {}
+                    distance = results['distances'][0][i] if results['distances'] else 0
+                    docs.append({
+                        "content": doc,
+                        "source": metadata.get("source", "未知来源"),
+                        "score": round(1 - distance, 4)
+                    })
+            return docs
+        except Exception as e:
+            logger.error(f"检索失败: {e}")
+            return []
+
+    def query(self, query: str, kb_id: str = "default") -> Dict:
+        return self.generate_with_rag(query, kb_id)
+
+    def generate_with_rag(self, query: str, kb_id: str, chat_history: str = "") -> Dict:
+        docs = self.retrieve(query, kb_id)
+        if not docs:
+            return {"answer": "当前知识库中没有找到相关信息，请先上传文档。", "sources": []}
+
+        context = "\n\n".join([f"【来自: {d['source']}】\n{d['content']}" for d in docs])
+        
+        prompt = f"""请基于以下参考资料回答问题，资料中没有就说明不知道，不要编造。
+
+        参考资料:
+        {context}
+
+        用户问题: {query}
+
+        回答:
+        """
+        llm = LLMManager().get_local_main_model(streaming=False)
+        response = llm.invoke(prompt)
+        return {
+            "answer": response.content,
+            "sources": [{"source": d["source"], "score": d["score"]} for d in docs]
+        }
+
+
+rag_engine = RAGEngine()
