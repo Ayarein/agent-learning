@@ -8,7 +8,7 @@ from typing import List, Dict
 import chromadb
 from langchain_ollama import OllamaEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from src.config.settings import settings
+from src.config import settings
 from src.core.llm import LLMManager
 import logging
 
