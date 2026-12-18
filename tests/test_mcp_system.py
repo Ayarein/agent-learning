@@ -12,6 +12,11 @@ async def test_stateless_call():
                 "transport": "streamable_http",
                 "url": "http://127.0.0.1:5001/mcp",
             },
+
+            "weather": {
+                "transport": "streamable_http",
+                "url": "http://127.0.0.1:5002/mcp",
+            },
         }
     )
     tools = await client.get_tools()
@@ -21,10 +26,10 @@ async def test_stateless_call():
     # 初始化智能体
     agent = create_agent(model=LLMManager().get_local_main_model(), tools=tools)
 
-    # 查询电脑的CPU、内存、磁盘、电池和系统信息
-    print("=== 查询电脑的CPU、内存、磁盘、电池和系统信息 ===")
+    # 测试同时挂载多个独立MCP
+    print("=== 测试同时挂载多个独立MCP ===")
     response = await agent.ainvoke(
-        {"messages": [{"role": "user", "content": "查询查一下电脑的CPU、内存、磁盘、电池和系统信息"}]}
+        {"messages": [{"role": "user", "content": "我电脑内存还剩多少？另外北京今天天气怎么样？"}]}
     )
     print("结果：", response["messages"][-1].content, "\n")
 
