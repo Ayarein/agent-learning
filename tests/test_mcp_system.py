@@ -2,7 +2,7 @@ from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain.agents import create_agent
 import asyncio
 from src.core.llm import LLMManager
-
+from src.middleware.tool_error_handler import handle_tool_errors
 
 async def test_stateless_call():
     # 连接mcp服务
@@ -24,8 +24,16 @@ async def test_stateless_call():
 
 
     # 初始化智能体
-    agent = create_agent(model=LLMManager().get_local_main_model(), tools=tools)
+    agent = create_agent(
+        model=LLMManager().get_local_main_model(), 
+        tools=tools,
+        middleware=[handle_tool_errors]
+    )
 
+
+    input("请先 Ctrl+C 关掉 5001 系统服务，再按回车继续...")
+
+    print("=== 测试故障隔离（5001 挂掉，5002 存活） ===")
     # 测试同时挂载多个独立MCP
     print("=== 测试同时挂载多个独立MCP ===")
     response = await agent.ainvoke(
