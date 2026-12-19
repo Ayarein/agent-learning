@@ -10,9 +10,9 @@ class LLMManager:
         return ChatOllama(
             base_url = settings.ollama_base_url,
             model = settings.chat_model,
-            temperature = 0.7,
+            temperature = 0.2,
             streaming = True,
-            timeout = 120
+            timeout = 120,
         )
 
     def get_local_small_model(self):
