@@ -42,7 +42,10 @@ class RAGEngine:
             )
 
     def get_collection(self, kb_id: str):
-        return self._client.get_or_create_collection(name=f"kb_{kb_id}")
+        return self._client.get_or_create_collection(
+            name=f"kb_{kb_id}",
+            metadata={"hnsw:space": "cosine"},
+        )
 
     def _parse_file(self, file_path: str) -> str:
         """解析文档，优先unstructured，失败降级到pypdf/docx纯文本"""
@@ -111,7 +114,7 @@ class RAGEngine:
         collection.delete(ids = ids)
         return {"status": "deleted", "deleted_count": len(ids)}
 
-    def retrieve(self, query: str, kb_id: str, top_k: int = 5) -> List[Dict]:
+    def retrieve(self, query: str, kb_id: str, top_k: int = 5, min_score: float = 0.45) -> List[Dict]:
         try:
             collection = self.get_collection(kb_id)
             if collection.count() == 0:
@@ -123,10 +126,13 @@ class RAGEngine:
                 for i, doc in enumerate(results['documents'][0]):
                     metadata = results['metadatas'][0][i] if results['metadatas'] else {}
                     distance = results['distances'][0][i] if results['distances'] else 0
+                    score = round(1 - distance, 4)
+                    if score < min_score:
+                        continue
                     docs.append({
                         "content": doc,
                         "source": metadata.get("source", "未知来源"),
-                        "score": round(1 - distance, 4)
+                        "score": score
                     })
             return docs
         except Exception as e:
@@ -139,7 +145,7 @@ class RAGEngine:
     def generate_with_rag(self, query: str, kb_id: str, chat_history: str = "") -> Dict:
         docs = self.retrieve(query, kb_id)
         if not docs:
-            return {"answer": "当前知识库中没有找到相关信息，请先上传文档。", "sources": []}
+            return {"answer": "当前知识库中没有找到与该问题足够相关的资料，无法回答。", "sources": []}
 
         context = "\n\n".join([f"【来自: {d['source']}】\n{d['content']}" for d in docs])
         
