@@ -11,3 +11,6 @@ venv/
 .vscode/
 .env
 memory_test.db
+sample_policy.txt
+start_tianxi.bat
+.gitignore
