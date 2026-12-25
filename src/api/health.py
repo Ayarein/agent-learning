@@ -1,0 +1,37 @@
+"""L2 应用服务层：健康检查与本机 Ollama 状态/模型探测。"""
+
+import httpx
+from fastapi import APIRouter
+
+from src.config import settings
+
+router = APIRouter(prefix="/api", tags=["health"])
+
+
+@router.get("/health")
+async def health() -> dict:
+    """检查后端服务状态，并探测本机 Ollama 连通性与已拉取模型列表。"""
+    base_url = settings.ollama_base_url.rstrip("/")
+    ollama_connected = False
+    models: list[str] = []
+    ollama_error: str | None = None
+
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            resp = await client.get(f"{base_url}/api/tags")
+            resp.raise_for_status()
+            data = resp.json()
+            models = [m["name"] for m in data.get("models", []) if "name" in m]
+            ollama_connected = True
+    except Exception as e:
+        ollama_error = str(e)
+
+    return {
+        "status": "ok",
+        "ollama_connected": ollama_connected,
+        "ollama_base_url": base_url,
+        "active_chat_model": settings.chat_model,
+        "active_embedding_model": settings.embedding_model,
+        "models": models,
+        "ollama_error": ollama_error,
+    }
