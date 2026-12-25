@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { fetchHealth, type HealthStatus } from "./api/health";
 import { DesktopShell, type NavKey } from "./layout/DesktopShell";
+import { ChatPage } from "./pages/Chat/ChatPage";
 import { ComingSoon } from "./pages/ComingSoon";
 
 export default function App() {
@@ -32,7 +33,11 @@ export default function App() {
       loadingHealth={loadingHealth}
       onRefreshHealth={loadHealth}
     >
-      <ComingSoon navKey={activeNav} health={health} />
+      {activeNav === "chat" ? (
+        <ChatPage />
+      ) : (
+        <ComingSoon navKey={activeNav} health={health} />
+      )}
     </DesktopShell>
   );
 }

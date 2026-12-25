@@ -1,7 +1,9 @@
-"""L3 Agent 核心层：把模型、工具、中间件、记忆组装成全局单例 Agent。"""
+"""L3 Agent 核心层：把模型、工具、中间件组装成全局单例 Agent，并封装流式事件。"""
+
+from collections.abc import AsyncIterator
+from typing import Any
 
 from langchain.agents import create_agent
-from langgraph.checkpoint.memory import InMemorySaver
 
 from src.core.llm import LLMManager
 from src.middleware.memory_middleware import MessageWindowMiddleware
@@ -40,14 +42,50 @@ def get_chat_agent():
         handle_tool_errors,
     ]
 
-    # MVP 先用 InMemorySaver（天然支持异步 astream）；后续可平滑升级为 AsyncSqliteSaver
-    checkpointer = InMemorySaver()
-
+    # 移除 checkpointer，改由外部（SQLite messages 表）作为单一数据源传入历史消息
     _chat_agent = create_agent(
         model=llm,
         tools=tools,
         middleware=middlewares,
         system_prompt=SYSTEM_PROMPT,
-        checkpointer=checkpointer,
     )
     return _chat_agent
+
+
+def reset_chat_agent() -> None:
+    """清空单例缓存，供 Phase 3 切换模型配置后重新构建 Agent。"""
+    global _chat_agent
+    _chat_agent = None
+
+
+async def stream_agent_events(messages: list[dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
+    """执行 Agent 并将 LangChain 原始事件翻译为统一的事件字典。"""
+    agent = get_chat_agent()
+
+    async for event in agent.astream_events({"messages": messages}, version="v2"):
+        kind = event.get("event")
+        data = event.get("data", {})
+
+        if kind == "on_chat_model_stream":
+            chunk = data.get("chunk")
+            text = getattr(chunk, "content", "")
+            # 只透出非空字符串（过滤 qwen3 思考阶段的空块）
+            if isinstance(text, str) and text:
+                yield {"type": "token", "content": text}
+
+        elif kind == "on_tool_start":
+            yield {
+                "type": "tool_start",
+                "tool": event.get("name", ""),
+                "input": data.get("input", {}),
+            }
+
+        elif kind == "on_tool_end":
+            output = data.get("output")
+            out_content = getattr(output, "content", output)
+            out_text = out_content if isinstance(out_content, str) else str(out_content)
+            yield {
+                "type": "tool_end",
+                "tool": event.get("name", ""),
+                "output": out_text,
+            }
