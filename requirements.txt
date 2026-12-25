@@ -26,5 +26,6 @@ pypdf>=4.0.0
 python-docx>=1.1.0
 openpyxl>=3.1.0
 
-# ===== 系统信息 =====
+# ===== 系统信息 / 桌面壳 =====
 psutil>=5.9.0
+pywebview>=5.0
