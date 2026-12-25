@@ -1,0 +1,38 @@
+import { useCallback, useEffect, useState } from "react";
+import { fetchHealth, type HealthStatus } from "./api/health";
+import { DesktopShell, type NavKey } from "./layout/DesktopShell";
+import { ComingSoon } from "./pages/ComingSoon";
+
+export default function App() {
+  const [activeNav, setActiveNav] = useState<NavKey>("chat");
+  const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [loadingHealth, setLoadingHealth] = useState(false);
+
+  const loadHealth = useCallback(async () => {
+    setLoadingHealth(true);
+    try {
+      const data = await fetchHealth();
+      setHealth(data);
+    } catch {
+      setHealth(null);
+    } finally {
+      setLoadingHealth(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadHealth();
+  }, [loadHealth]);
+
+  return (
+    <DesktopShell
+      activeNav={activeNav}
+      onSelectNav={setActiveNav}
+      health={health}
+      loadingHealth={loadingHealth}
+      onRefreshHealth={loadHealth}
+    >
+      <ComingSoon navKey={activeNav} health={health} />
+    </DesktopShell>
+  );
+}
