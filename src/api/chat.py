@@ -8,7 +8,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from src.core.agent import stream_agent_events
-from src.storage import session_repo
+from src.core.rag import rag_engine
+from src.storage import kb_repo, session_repo
 
 router = APIRouter(prefix="/api", tags=["chat"])
 
@@ -87,6 +88,13 @@ async def chat(body: ChatRequest):
     if session is None:
         raise HTTPException(status_code=404, detail="会话不存在")
 
+    # 校验本次生效的知识库（请求显式传值优先，否则沿用会话默认绑定）
+    effective_kb_id = (
+        body.kb_id if "kb_id" in body.model_fields_set else session["kb_id"]
+    )
+    if effective_kb_id is not None and kb_repo.get_kb(effective_kb_id) is None:
+        raise HTTPException(status_code=404, detail="知识库不存在")
+
     # 1.先落库用户消息（确保异常不丢提问，且后续拉历史自动包含本轮）
     session_repo.add_message(
         session_id=body.session_id,
@@ -105,14 +113,26 @@ async def chat(body: ChatRequest):
     async def event_stream():
         tokens: list[str] = []
         tool_calls: list[dict[str, Any]] = []
+        sources: list[dict[str, Any]] = []
 
         try:
-            async for event in stream_agent_events(history):
+            if effective_kb_id:
+                stream = rag_engine.stream_rag_events(
+                    question,
+                    effective_kb_id,
+                    history=history[:-1],
+                )
+            else:
+                stream = stream_agent_events(history)
+
+            async for event in stream:
                 yield _sse(event)
 
                 etype = event.get("type")
                 if etype == "token":
                     tokens.append(event.get("content", ""))
+                elif etype == "sources":
+                    sources = event.get("sources", [])
                 elif etype == "tool_start":
                     tool_calls.append(
                         {
@@ -134,11 +154,12 @@ async def chat(body: ChatRequest):
                             {"tool": tool_name, "input": {}, "output": output}
                         )
 
-            # 4.流式结束后一次性落库助手消息与工具调用摘要
+            # 4.流式结束后一次性落库助手消息、引用来源与工具调用摘要
             saved = session_repo.add_message(
                 session_id=body.session_id,
                 role="assistant",
                 content="".join(tokens),
+                sources=sources or None,
                 tool_calls=tool_calls or None,
             )
             yield _sse({"type": "done", "message_id": saved["id"]})

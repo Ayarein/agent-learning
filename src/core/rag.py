@@ -2,15 +2,19 @@
 RAG检索增强生成引擎
 负责文档处理、向量存储、检索、生成的完整流程
 """
+
+import asyncio
+import logging
 import os
 import uuid
-from typing import List, Dict
+from typing import Any, AsyncIterator, Dict, List
+
 import chromadb
 from langchain_ollama import OllamaEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+
 from src.config import settings
 from src.core.llm import LLMManager
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -33,12 +37,12 @@ class RAGEngine:
             self._client = chromadb.PersistentClient(path=settings.chroma_persist_dir)
             self._embeddings = OllamaEmbeddings(
                 base_url=settings.ollama_base_url,
-                model=settings.embedding_model
+                model=settings.embedding_model,
             )
             self._text_splitter = RecursiveCharacterTextSplitter(
                 chunk_size=500,
                 chunk_overlap=50,
-                separators=["\n\n", "\n", "。", "！", "？", "；", ".", "!", "?", ";", " ", ""]
+                separators=["\n\n", "\n", "。", "！", "？", "；", ".", "!", "?", ";", " ", ""],
             )
 
     def get_collection(self, kb_id: str):
@@ -48,10 +52,11 @@ class RAGEngine:
         )
 
     def _parse_file(self, file_path: str) -> str:
-        """解析文档，优先unstructured，失败降级到pypdf/docx纯文本"""
+        """解析文档，优先unstructured，失败降级到pypdf/docx/openpyxl/纯文本"""
         ext = os.path.splitext(file_path)[1].lower()
         try:
             from unstructured.partition.auto import partition
+
             elements = partition(filename=file_path)
             return "\n\n".join([str(el) for el in elements])
         except ImportError:
@@ -63,15 +68,29 @@ class RAGEngine:
         try:
             if ext == ".pdf":
                 from pypdf import PdfReader
+
                 reader = PdfReader(file_path)
                 return "\n".join([page.extract_text() or "" for page in reader.pages])
             elif ext in [".docx", ".doc"]:
                 import docx
+
                 doc = docx.Document(file_path)
                 return "\n".join([p.text for p in doc.paragraphs])
-            elif ext == ".txt":
-                with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-                    return f.read()
+            elif ext == ".xlsx":
+                import openpyxl
+
+                wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
+                try:
+                    lines: list[str] = []
+                    for sheet in wb.worksheets:
+                        lines.append(f"【工作表: {sheet.title}】")
+                        for row in sheet.iter_rows(values_only=True):
+                            cells = [str(c).strip() for c in row if c is not None and str(c).strip()]
+                            if cells:
+                                lines.append("\t".join(cells))
+                    return "\n".join(lines)
+                finally:
+                    wb.close()
             else:
                 with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
                     return f.read()
@@ -79,42 +98,79 @@ class RAGEngine:
             logger.error(f"文档解析失败: {e}")
             return ""
 
-    def add_document(self, text: str, kb_id: str = "default", filename: str = "direct_input") -> Dict:
+    def add_document(
+        self,
+        text: str,
+        kb_id: str = "default",
+        filename: str = "direct_input",
+        doc_id: str | None = None,
+    ) -> Dict:
         """直接添加文本到知识库"""
-        return self.process_text(text, kb_id, filename)
+        return self.process_text(text, kb_id, filename, doc_id=doc_id)
 
-    def process_text(self, text: str, kb_id: str, filename: str) -> Dict:
+    def process_text(
+        self,
+        text: str,
+        kb_id: str,
+        filename: str,
+        doc_id: str | None = None,
+    ) -> Dict:
         try:
             chunks = self._text_splitter.split_text(text)
             if not chunks:
                 return {"status": "failed", "error": "文档内容为空"}
             embeddings = self._embeddings.embed_documents(chunks)
             collection = self.get_collection(kb_id)
-            doc_id = str(uuid.uuid4())
-            metadatas = [{"source": filename, "chunk_index": i, "doc_id": doc_id} for i in range(len(chunks))]
+            doc_id = doc_id or str(uuid.uuid4())
+            metadatas = [
+                {"source": filename, "chunk_index": i, "doc_id": doc_id}
+                for i in range(len(chunks))
+            ]
             ids = [f"{doc_id}_chunk_{i}" for i in range(len(chunks))]
-            collection.add(documents=chunks, embeddings=embeddings, metadatas=metadatas, ids=ids)
+            collection.add(
+                documents=chunks,
+                embeddings=embeddings,
+                metadatas=metadatas,
+                ids=ids,
+            )
             return {"status": "completed", "chunk_count": len(chunks), "doc_id": doc_id}
         except Exception as e:
             return {"status": "failed", "error": str(e)}
 
-    def process_document(self, file_path: str, kb_id: str, filename: str) -> Dict:
+    def process_document(
+        self,
+        file_path: str,
+        kb_id: str,
+        filename: str,
+        doc_id: str | None = None,
+    ) -> Dict:
         text = self._parse_file(file_path)
         if not text.strip():
             return {"status": "failed", "error": "文档内容为空或解析失败"}
-        return self.process_text(text, kb_id, filename)
+        return self.process_text(text, kb_id, filename, doc_id=doc_id)
 
-    def delete_document(self, doc_id: str, kb_id:str = "default") -> Dict:
+    def delete_document(self, doc_id: str, kb_id: str = "default") -> Dict:
         """按照文档id删除知识库中该文档的全部切片"""
         collection = self.get_collection(kb_id)
         res = collection.get(where={"doc_id": doc_id})
         ids = res.get("ids", [])
         if not ids:
             return {"status": "not_found", "deleted_count": 0}
-        collection.delete(ids = ids)
+        collection.delete(ids=ids)
         return {"status": "deleted", "deleted_count": len(ids)}
 
-    def retrieve(self, query: str, kb_id: str, top_k: int = 5, min_score: float = 0.45) -> List[Dict]:
+    def delete_collection(self, kb_id: str) -> bool:
+        """删除整个知识库对应的 ChromaDB 集合"""
+        try:
+            self._client.delete_collection(name=f"kb_{kb_id}")
+            return True
+        except Exception as e:
+            logger.warning(f"删除向量集合 kb_{kb_id} 失败或不存在: {e}")
+            return False
+
+    def retrieve(
+        self, query: str, kb_id: str, top_k: int = 5, min_score: float = 0.45
+    ) -> List[Dict]:
         try:
             collection = self.get_collection(kb_id)
             if collection.count() == 0:
@@ -122,18 +178,20 @@ class RAGEngine:
             query_embedding = self._embeddings.embed_query(query)
             results = collection.query(query_embeddings=[query_embedding], n_results=top_k)
             docs = []
-            if results['documents'] and results['documents'][0]:
-                for i, doc in enumerate(results['documents'][0]):
-                    metadata = results['metadatas'][0][i] if results['metadatas'] else {}
-                    distance = results['distances'][0][i] if results['distances'] else 0
+            if results["documents"] and results["documents"][0]:
+                for i, doc in enumerate(results["documents"][0]):
+                    metadata = results["metadatas"][0][i] if results["metadatas"] else {}
+                    distance = results["distances"][0][i] if results["distances"] else 0
                     score = round(1 - distance, 4)
                     if score < min_score:
                         continue
-                    docs.append({
-                        "content": doc,
-                        "source": metadata.get("source", "未知来源"),
-                        "score": score
-                    })
+                    docs.append(
+                        {
+                            "content": doc,
+                            "source": metadata.get("source", "未知来源"),
+                            "score": score,
+                        }
+                    )
             return docs
         except Exception as e:
             logger.error(f"检索失败: {e}")
@@ -145,25 +203,76 @@ class RAGEngine:
     def generate_with_rag(self, query: str, kb_id: str, chat_history: str = "") -> Dict:
         docs = self.retrieve(query, kb_id)
         if not docs:
-            return {"answer": "当前知识库中没有找到与该问题足够相关的资料，无法回答。", "sources": []}
+            return {
+                "answer": "当前知识库中没有找到与该问题足够相关的资料，无法回答。",
+                "sources": [],
+            }
 
         context = "\n\n".join([f"【来自: {d['source']}】\n{d['content']}" for d in docs])
-        
         prompt = f"""请基于以下参考资料回答问题，资料中没有就说明不知道，不要编造。
 
-        参考资料:
-        {context}
+参考资料:
+{context}
 
-        用户问题: {query}
+用户问题: {query}
 
-        回答:
-        """
+回答:
+"""
         llm = LLMManager().get_local_main_model()
         response = llm.invoke(prompt)
         return {
             "answer": response.content,
-            "sources": [{"source": d["source"], "score": d["score"]} for d in docs]
+            "sources": [
+                {"source": d["source"], "content": d["content"], "score": d["score"]}
+                for d in docs
+            ],
         }
+
+    async def stream_rag_events(
+        self,
+        query: str,
+        kb_id: str,
+        history: list[dict[str, Any]] | None = None,
+        top_k: int = 5,
+        min_score: float = 0.45,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """异步流式 RAG：先发 sources 事件，再逐块发 token 事件。"""
+        docs = await asyncio.to_thread(self.retrieve, query, kb_id, top_k, min_score)
+        if not docs:
+            yield {
+                "type": "token",
+                "content": "当前知识库中没有找到与该问题足够相关的资料，无法回答。",
+            }
+            return
+
+        yield {"type": "sources", "sources": docs}
+
+        context = "\n\n".join([f"【来自: {d['source']}】\n{d['content']}" for d in docs])
+
+        history_block = ""
+        if history:
+            # 取最近 6 条历史辅助理解指代（如“它”“这个政策”）
+            recent = history[-6:]
+            lines = [
+                f"{'用户' if m.get('role') == 'user' else '助手'}: {m.get('content', '')}"
+                for m in recent
+            ]
+            history_block = "最近对话记录:\n" + "\n".join(lines) + "\n\n"
+
+        prompt = f"""请严格基于以下参考资料回答用户问题。如果资料中没有相关信息，请明确说明“资料中未提及”，不要编造。
+
+参考资料:
+{context}
+
+{history_block}当前用户问题: {query}
+
+回答:
+"""
+        llm = LLMManager().get_local_main_model()
+        async for chunk in llm.astream(prompt):
+            content = chunk.content if isinstance(chunk.content, str) else ""
+            if content:
+                yield {"type": "token", "content": content}
 
 
 rag_engine = RAGEngine()

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  BookOpen,
   Check,
   Copy,
   MessageSquarePlus,
@@ -23,7 +24,9 @@ import {
   type Session,
   type ToolCallRecord,
 } from "../../api/chat";
+import { listKbs, type KnowledgeBase } from "../../api/kb";
 import { MarkdownContent } from "./MarkdownContent";
+import { SourceCards } from "./SourceCards";
 import { ToolCallCard } from "./ToolCallCard";
 
 const QUICK_PROMPTS = [
@@ -36,6 +39,8 @@ export function ChatPage() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
+  const [selectedKbId, setSelectedKbId] = useState<string | null>(null);
   const [keyword, setKeyword] = useState("");
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
@@ -81,6 +86,15 @@ export function ChatPage() {
   }, [keyword, loadSessions]);
 
   useEffect(() => {
+    listKbs()
+      .then(setKbs)
+      .catch(() => setKbs([]));
+  }, []);
+
+  const activeSessionKbId =
+    sessions.find((s) => s.id === activeId)?.kb_id ?? null;
+
+  useEffect(() => {
     if (activeId) {
       loadMessages(activeId);
     } else {
@@ -89,15 +103,35 @@ export function ChatPage() {
   }, [activeId, loadMessages]);
 
   useEffect(() => {
+    if (activeId) {
+      setSelectedKbId(activeSessionKbId);
+    }
+  }, [activeId, activeSessionKbId]);
+
+  useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
   const handleNewSession = async () => {
     if (streaming) return;
-    const s = await createSession();
+    const s = await createSession("新对话", selectedKbId);
     setSessions((prev) => [s, ...prev]);
     setActiveId(s.id);
     setMessages([]);
+  };
+
+  const handleSelectKb = async (nextKbId: string | null) => {
+    setSelectedKbId(nextKbId);
+    if (activeId) {
+      try {
+        await updateSession(activeId, { kb_id: nextKbId });
+        setSessions((prev) =>
+          prev.map((s) => (s.id === activeId ? { ...s, kb_id: nextKbId } : s)),
+        );
+      } catch {
+        // ignore
+      }
+    }
   };
 
   const handlePin = async (s: Session) => {
@@ -149,7 +183,7 @@ export function ChatPage() {
 
     let sessionId = activeId;
     if (!sessionId) {
-      const created = await createSession();
+      const created = await createSession("新对话", selectedKbId);
       sessionId = created.id;
       setActiveId(sessionId);
     }
@@ -178,13 +212,16 @@ export function ChatPage() {
 
     try {
       await streamChat(
-        { session_id: sessionId, question },
+        { session_id: sessionId, question, kb_id: selectedKbId },
         (event) => {
           setMessages((prev) =>
             prev.map((m) => {
               if (m.id !== tempAsstId) return m;
               if (event.type === "token") {
                 return { ...m, content: m.content + event.content };
+              }
+              if (event.type === "sources") {
+                return { ...m, sources: event.sources };
               }
               if (event.type === "tool_start") {
                 const calls: ToolCallRecord[] = [
@@ -402,6 +439,10 @@ export function ChatPage() {
                               <div className="py-1 text-sm text-text-muted">正在思考...</div>
                             ) : null}
 
+                            {msg.sources && msg.sources.length > 0 && (
+                              <SourceCards sources={msg.sources} />
+                            )}
+
                             {!streaming && msg.content && (
                               <div className="mt-2 flex items-center gap-1">
                                 <button
@@ -444,7 +485,39 @@ export function ChatPage() {
 
         {/* 底部悬浮胶囊输入框 */}
         <div className="shrink-0 bg-canvas px-6 pb-5 pt-2">
-          <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-3xl border border-border bg-surface px-4 py-2.5 transition-colors focus-within:border-accent/50 focus-within:bg-canvas focus-within:shadow-sm">
+          <div className="mx-auto max-w-3xl">
+            {/* 知识库模式切换胶囊 */}
+            <div className="mb-2 flex items-center gap-2 px-1">
+              <div
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors ${
+                  selectedKbId
+                    ? "border-accent/40 bg-accent-soft text-accent"
+                    : "border-border bg-surface text-text-secondary"
+                }`}
+              >
+                <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                <select
+                  value={selectedKbId ?? ""}
+                  disabled={streaming}
+                  onChange={(e) => handleSelectKb(e.target.value || null)}
+                  className="cursor-pointer bg-transparent font-medium outline-none disabled:cursor-not-allowed"
+                >
+                  <option value="">通用对话（Agent 模式）</option>
+                  {kbs.map((kb) => (
+                    <option key={kb.id} value={kb.id}>
+                      知识库：{kb.name}（{kb.doc_count} 篇）
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {selectedKbId && (
+                <span className="text-[11px] text-text-muted">
+                  当前仅基于选中知识库检索作答并附原文溯源
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-end gap-2 rounded-3xl border border-border bg-surface px-4 py-2.5 transition-colors focus-within:border-accent/50 focus-within:bg-canvas focus-within:shadow-sm">
             <textarea
               rows={1}
               value={input}
@@ -478,6 +551,7 @@ export function ChatPage() {
                 <SendHorizontal className="h-4 w-4" />
               </button>
             )}
+          </div>
           </div>
         </div>
       </section>

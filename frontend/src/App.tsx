@@ -3,6 +3,7 @@ import { fetchHealth, type HealthStatus } from "./api/health";
 import { DesktopShell, type NavKey } from "./layout/DesktopShell";
 import { ChatPage } from "./pages/Chat/ChatPage";
 import { ComingSoon } from "./pages/ComingSoon";
+import { KnowledgeBasePage } from "./pages/KnowledgeBase/KnowledgeBasePage";
 
 export default function App() {
   const [activeNav, setActiveNav] = useState<NavKey>("chat");
@@ -35,6 +36,8 @@ export default function App() {
     >
       {activeNav === "chat" ? (
         <ChatPage />
+      ) : activeNav === "kb" ? (
+        <KnowledgeBasePage />
       ) : (
         <ComingSoon navKey={activeNav} health={health} />
       )}

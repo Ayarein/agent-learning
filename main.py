@@ -1,26 +1,23 @@
 """L2 应用服务层：FastAPI 装配入口（路由挂载、生命周期管理、前端静态产物托管）。"""
 
-import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from src.api.health import router as health_router
 from src.api.chat import router as chat_router
-from src.core.rag import rag_engine
+from src.api.health import router as health_router
+from src.api.kb import router as kb_router
 from src.storage.db import init_db
 
 
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATE_PATH = BASE_DIR / "templates" / "index.html"
 FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
-UPLOAD_DIR = BASE_DIR / "uploads"
-UPLOAD_DIR.mkdir(exist_ok=True)
 
 
 # 1.生命周期：服务启动时才初始化数据库，避免 import 副作用
@@ -48,20 +45,7 @@ app.add_middleware(
 # 3.挂载模块化 API 路由（必须放在兜底路由之前）
 app.include_router(health_router)
 app.include_router(chat_router)
-
-
-@app.post("/api/kb/upload")
-async def upload_kb_file(
-    file: UploadFile = File(...),
-    kb_id: str = Form("default"),
-):
-    """上传文档并入库到 Chroma 向量库。"""
-    save_path = UPLOAD_DIR / file.filename
-    save_path.write_bytes(await file.read())
-    result = await asyncio.to_thread(
-        rag_engine.process_document, str(save_path), kb_id, file.filename
-    )
-    return result
+app.include_router(kb_router)
 
 
 # 4.前端静态产物托管（必须写在所有 /api/* 路由之后）
