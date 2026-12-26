@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from src.api.chat import router as chat_router
 from src.api.health import router as health_router
 from src.api.kb import router as kb_router
+from src.api.settings import router as settings_router
 from src.storage.db import init_db
 
 
@@ -46,6 +47,7 @@ app.add_middleware(
 app.include_router(health_router)
 app.include_router(chat_router)
 app.include_router(kb_router)
+app.include_router(settings_router)
 
 
 # 4.前端静态产物托管（必须写在所有 /api/* 路由之后）

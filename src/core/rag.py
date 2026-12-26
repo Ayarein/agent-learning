@@ -15,6 +15,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from src.config import settings
 from src.core.llm import LLMManager
+from src.storage.settings_repo import get_settings
 
 logger = logging.getLogger(__name__)
 
@@ -35,15 +36,20 @@ class RAGEngine:
     def __init__(self):
         if self._client is None:
             self._client = chromadb.PersistentClient(path=settings.chroma_persist_dir)
-            self._embeddings = OllamaEmbeddings(
-                base_url=settings.ollama_base_url,
-                model=settings.embedding_model,
-            )
+            self.refresh_embeddings()
             self._text_splitter = RecursiveCharacterTextSplitter(
                 chunk_size=500,
                 chunk_overlap=50,
                 separators=["\n\n", "\n", "。", "！", "？", "；", ".", "!", "?", ";", " ", ""],
             )
+
+    def refresh_embeddings(self) -> None:
+        """根据最新运行时的配置重建Embedding客户端"""
+        cfg = get_settings()
+        self._embeddings = OllamaEmbeddings(
+            base_url=cfg["ollama_base_url"],
+            model = cfg["embedding_model"],
+        )
 
     def get_collection(self, kb_id: str):
         return self._client.get_or_create_collection(
@@ -169,9 +175,19 @@ class RAGEngine:
             return False
 
     def retrieve(
-        self, query: str, kb_id: str, top_k: int = 5, min_score: float = 0.45
+            self,
+            query: str,
+            kb_id: str,
+            top_k: int | None = None,
+            min_score: float | None = None,
     ) -> List[Dict]:
         try:
+            if top_k is None or min_score is None:
+                cfg = get_settings()
+                if top_k is None:
+                    top_k = int(cfg["rag_top_k"])
+                if min_score is None:
+                    min_score = float(cfg["rag_min_score"])
             collection = self.get_collection(kb_id)
             if collection.count() == 0:
                 return []
@@ -218,7 +234,7 @@ class RAGEngine:
 
 回答:
 """
-        llm = LLMManager().get_local_main_model()
+        llm = LLMManager().get_active_chat_model()
         response = llm.invoke(prompt)
         return {
             "answer": response.content,
@@ -233,8 +249,8 @@ class RAGEngine:
         query: str,
         kb_id: str,
         history: list[dict[str, Any]] | None = None,
-        top_k: int = 5,
-        min_score: float = 0.45,
+        top_k: int | None = None,
+        min_score: float | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """异步流式 RAG：先发 sources 事件，再逐块发 token 事件。"""
         docs = await asyncio.to_thread(self.retrieve, query, kb_id, top_k, min_score)
@@ -268,7 +284,7 @@ class RAGEngine:
 
 回答:
 """
-        llm = LLMManager().get_local_main_model()
+        llm = LLMManager().get_active_chat_model()
         async for chunk in llm.astream(prompt):
             content = chunk.content if isinstance(chunk.content, str) else ""
             if content:

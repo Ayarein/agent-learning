@@ -3,7 +3,7 @@
 import httpx
 from fastapi import APIRouter
 
-from src.config import settings
+from src.storage.settings_repo import get_settings
 
 router = APIRouter(prefix="/api", tags=["health"])
 
@@ -11,7 +11,10 @@ router = APIRouter(prefix="/api", tags=["health"])
 @router.get("/health")
 async def health() -> dict:
     """检查后端服务状态，并探测本机 Ollama 连通性与已拉取模型列表。"""
-    base_url = settings.ollama_base_url.rstrip("/")
+    cfg = get_settings()
+    base_url = cfg["ollama_base_url"].rstrip("/")
+    model_mode = cfg["model_mode"]
+    active_chat_model = (cfg["cloud_model"] if model_mode == "cloud" else cfg["chat_model"])
     ollama_connected = False
     models: list[str] = []
     ollama_error: str | None = None
@@ -30,8 +33,9 @@ async def health() -> dict:
         "status": "ok",
         "ollama_connected": ollama_connected,
         "ollama_base_url": base_url,
-        "active_chat_model": settings.chat_model,
-        "active_embedding_model": settings.embedding_model,
+        "model_mode": model_mode,
+        "active_chat_model": active_chat_model,
+        "active_embedding_model": cfg["embedding_model"],
         "models": models,
         "ollama_error": ollama_error,
     }

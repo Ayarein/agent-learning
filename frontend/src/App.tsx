@@ -4,6 +4,7 @@ import { DesktopShell, type NavKey } from "./layout/DesktopShell";
 import { ChatPage } from "./pages/Chat/ChatPage";
 import { ComingSoon } from "./pages/ComingSoon";
 import { KnowledgeBasePage } from "./pages/KnowledgeBase/KnowledgeBasePage";
+import { SettingsPage } from "./pages/Settings/SettingsPage";
 
 export default function App() {
   const [activeNav, setActiveNav] = useState<NavKey>("chat");
@@ -38,6 +39,8 @@ export default function App() {
         <ChatPage />
       ) : activeNav === "kb" ? (
         <KnowledgeBasePage />
+      ) : activeNav === "settings" ? (
+        <SettingsPage health={health} onSettingsSaved={loadHealth} />
       ) : (
         <ComingSoon navKey={activeNav} health={health} />
       )}

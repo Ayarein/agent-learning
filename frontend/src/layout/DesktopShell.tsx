@@ -64,6 +64,7 @@ export function DesktopShell({
   const soonItems = NAV_ITEMS.filter((item) => item.group === "soon");
 
   const ollamaOnline = health?.ollama_connected ?? false;
+  const isCloudMode = health?.model_mode === "cloud";
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-canvas text-text-primary">
@@ -185,28 +186,34 @@ export function DesktopShell({
             {currentItem?.label ?? "联想天禧本地智助"}
           </h1>
 
-          {/* Ollama 状态胶囊 */}
+          {/* 模型状态胶囊 */}
           <button
             onClick={onRefreshHealth}
             title={
-              ollamaOnline
-                ? `已连接 ${health?.ollama_base_url}，点击刷新`
-                : `${health?.ollama_error ?? "未检测到 Ollama"}，点击重连`
+              isCloudMode
+                ? `当前使用云端模型 ${health?.active_chat_model || "未配置"}，点击刷新`
+                : ollamaOnline
+                  ? `已连接 ${health?.ollama_base_url}，点击刷新`
+                  : `${health?.ollama_error ?? "未检测到 Ollama"}，点击重连`
             }
             className="flex items-center gap-2 rounded-full border border-border bg-surface px-3.5 py-1.5 text-xs font-medium transition-colors hover:bg-surface-hover"
           >
             <span
               className="h-2 w-2 rounded-full"
               style={{
-                backgroundColor: ollamaOnline
-                  ? "var(--md-success)"
-                  : "var(--md-warning)",
+                backgroundColor: isCloudMode
+                  ? "var(--md-accent, #1A73E8)"
+                  : ollamaOnline
+                    ? "var(--md-success)"
+                    : "var(--md-warning)",
               }}
             />
             <span className="text-text-primary">
-              {ollamaOnline
-                ? `Ollama · ${health?.active_chat_model}`
-                : "Ollama 未连接"}
+              {isCloudMode
+                ? `云端 · ${health?.active_chat_model || "未配置"}`
+                : ollamaOnline
+                  ? `Ollama · ${health?.active_chat_model}`
+                  : "Ollama 未连接"}
             </span>
             <RefreshCw
               className={`h-3.5 w-3.5 text-text-muted ${

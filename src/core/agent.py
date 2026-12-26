@@ -27,7 +27,7 @@ def get_chat_agent():
     if _chat_agent is not None:
         return _chat_agent
 
-    llm = LLMManager().get_local_main_model()
+    llm = LLMManager().get_active_chat_model()
 
     tools = [
         check_disk_usage,

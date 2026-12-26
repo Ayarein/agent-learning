@@ -2,6 +2,7 @@ export interface HealthStatus {
   status: string;
   ollama_connected: boolean;
   ollama_base_url: string;
+  model_mode?: "local" | "cloud";
   active_chat_model: string;
   active_embedding_model: string;
   models: string[];
