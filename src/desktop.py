@@ -41,6 +41,37 @@ def _wait_until_started(
     return False
 
 
+class DesktopApi:
+    """暴露给前端 window.pywebview.api 的原生桌面能力。"""
+
+    def __init__(self) -> None:
+        self.window = None
+
+    def save_markdown(self, filename: str, content: str) -> dict[str, object]:
+        if self.window is None:
+            return {"ok": False, "cancelled": False, "error": "桌面窗口未就绪"}
+
+        dialog_type = (
+            webview.FileDialog.SAVE
+            if hasattr(webview, "FileDialog")
+            else webview.SAVE_DIALOG
+        )
+        result = self.window.create_file_dialog(
+            dialog_type,
+            save_filename=filename,
+            file_types=("Markdown (*.md)", "All files (*.*)"),
+        )
+        if not result:
+            return {"ok": False, "cancelled": True}
+
+        target_path = result[0] if isinstance(result, (list, tuple)) else str(result)
+        path = Path(target_path)
+        if path.suffix.lower() != ".md":
+            path = path.with_suffix(".md")
+        path.write_text(content, encoding="utf-8")
+        return {"ok": True, "cancelled": False, "path": str(path)}
+
+
 def main() -> None:
     if sys.stdout is None or sys.stderr is None:
         log_dir = Path(__file__).resolve().parents[1] / "data"
@@ -74,13 +105,17 @@ def main() -> None:
         raise RuntimeError("后端服务启动失败或超时")
 
     # 3.主线程运行桌面窗口，关窗后主动优雅停服
-    webview.create_window(
+    webview.settings["ALLOW_DOWNLOADS"] = True
+    api = DesktopApi()
+    window = webview.create_window(
         title="联想天禧本地智助",
         url=url,
         width=1280,
         height=820,
         min_size=(960, 640),
+        js_api=api,
     )
+    api.window = window
     try:
         webview.start()
     finally:

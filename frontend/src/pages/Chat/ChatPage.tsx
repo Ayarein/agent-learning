@@ -35,9 +35,17 @@ const QUICK_PROMPTS = [
   "帮我拟一份周五下午的项目例会通知",
 ];
 
-export function ChatPage() {
+interface ChatPageProps {
+  initialSessionId?: string | null;
+  onConsumedInitialSession?: () => void;
+}
+
+export function ChatPage({
+  initialSessionId,
+  onConsumedInitialSession,
+}: ChatPageProps = {}) {
   const [sessions, setSessions] = useState<Session[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(initialSessionId ?? null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
   const [selectedKbId, setSelectedKbId] = useState<string | null>(null);
@@ -72,11 +80,14 @@ export function ChatPage() {
 
   useEffect(() => {
     loadSessions().then((list) => {
-      if (list.length > 0) {
-        setActiveId(list[0].id);
+      if (initialSessionId) {
+        setActiveId(initialSessionId);
+        onConsumedInitialSession?.();
+      } else if (list.length > 0) {
+        setActiveId((prev) => prev ?? list[0].id);
       }
     });
-  }, [loadSessions]);
+  }, [loadSessions, initialSessionId, onConsumedInitialSession]);
 
   useEffect(() => {
     const timer = setTimeout(() => {

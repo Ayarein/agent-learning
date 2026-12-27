@@ -3,11 +3,13 @@ import { fetchHealth, type HealthStatus } from "./api/health";
 import { DesktopShell, type NavKey } from "./layout/DesktopShell";
 import { ChatPage } from "./pages/Chat/ChatPage";
 import { ComingSoon } from "./pages/ComingSoon";
+import { CreationPage } from "./pages/Creation/CreationPage";
 import { KnowledgeBasePage } from "./pages/KnowledgeBase/KnowledgeBasePage";
 import { SettingsPage } from "./pages/Settings/SettingsPage";
 
 export default function App() {
   const [activeNav, setActiveNav] = useState<NavKey>("chat");
+  const [pendingChatSessionId, setPendingChatSessionId] = useState<string | null>(null);
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [loadingHealth, setLoadingHealth] = useState(false);
 
@@ -36,7 +38,17 @@ export default function App() {
       onRefreshHealth={loadHealth}
     >
       {activeNav === "chat" ? (
-        <ChatPage />
+        <ChatPage
+          initialSessionId={pendingChatSessionId}
+          onConsumedInitialSession={() => setPendingChatSessionId(null)}
+        />
+      ) : activeNav === "creation" ? (
+        <CreationPage
+          onOpenChatSession={(sessionId) => {
+            setPendingChatSessionId(sessionId);
+            setActiveNav("chat");
+          }}
+        />
       ) : activeNav === "kb" ? (
         <KnowledgeBasePage />
       ) : activeNav === "settings" ? (

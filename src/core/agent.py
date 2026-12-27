@@ -14,7 +14,8 @@ from src.tools.tool_disk_check import check_disk_usage
 
 SYSTEM_PROMPT = (
     "你是「联想天禧本地智助」，一个运行在用户本地电脑上的高效 AI 助手。"
-    "回答简洁、准确、友好。遇到磁盘检查、写邮件、写会议通知等需求时，优先调用对应工具获取真实结果后再回复。"
+    "回答简洁、准确、友好。遇到磁盘检查、从零起草新邮件、起草会议通知等需求时，优先调用对应工具获取真实结果后再回复；"
+    "若对话中已有文案/邮件草稿且用户要求润色、精简或修改，直接基于原文修改即可，无需重复调用生成工具。"
 )
 
 # 全局单例缓存：避免每次 HTTP 请求重复编译 Agent 图
@@ -67,6 +68,9 @@ async def stream_agent_events(messages: list[dict[str, Any]]) -> AsyncIterator[d
         data = event.get("data", {})
 
         if kind == "on_chat_model_stream":
+            # 隔离工具内部子 LLM 产生的流式事件，避免与外层 Agent 回复拼到同一个气泡
+            if event.get("metadata", {}).get("langgraph_node") == "tools":
+                continue
             chunk = data.get("chunk")
             text = getattr(chunk, "content", "")
             # 只透出非空字符串（过滤 qwen3 思考阶段的空块）

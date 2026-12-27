@@ -3,7 +3,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from src.core.llm import LLMManager
 
 manager = LLMManager()
-llm = manager.get_local_main_model()
+
 
 @tool
 def generate_email(topic: str, tone: str = "正式", recipient: str = "") -> str:
@@ -22,6 +22,7 @@ def generate_email(topic: str, tone: str = "正式", recipient: str = "") -> str
          "收件人：{recipient}"),
         ("human", "邮件主题：{topic}"),
     ])
+    llm = manager.get_active_chat_model()
     chain = prompt | llm   # LCEL管道语法
     return chain.invoke({"topic": topic, "tone": tone, "recipient": recipient}).content
 
@@ -38,5 +39,6 @@ def generate_meeting_notice(meeting_time, agenda, attendees):
         ("human", "参会人员：{attendees} 会议时间（及地点）：{meeting_time} 会议议程：{agenda}")
     ])
 
+    llm = manager.get_active_chat_model()
     chain = prompt | llm
     return chain.invoke({"meeting_time": meeting_time, "agenda": agenda, "attendees": attendees}).content
