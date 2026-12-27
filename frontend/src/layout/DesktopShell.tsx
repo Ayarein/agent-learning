@@ -34,8 +34,8 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "chat", label: "智能对话", icon: MessageSquare, group: "core" },
   { key: "creation", label: "创作中心", icon: PenTool, group: "core" },
   { key: "kb", label: "本地知识库", icon: BookOpen, group: "core" },
+  { key: "device", label: "设备管家", icon: Cpu, group: "core" },
   { key: "settings", label: "设置中心", icon: Settings, group: "core" },
-  { key: "device", label: "设备管家", icon: Cpu, group: "soon" },
   { key: "meeting", label: "智能会议", icon: Mic, group: "soon" },
   { key: "tools", label: "工具集", icon: Wrench, group: "soon" },
 ];

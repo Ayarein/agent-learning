@@ -11,10 +11,12 @@ from src.middleware.pii import get_pii_middlewares
 from src.middleware.tool_error_handler import handle_tool_errors
 from src.tools.create_tools import generate_email, generate_meeting_notice
 from src.tools.tool_disk_check import check_disk_usage
+from src.tools.tool_device import check_device_status
 
 SYSTEM_PROMPT = (
     "你是「联想天禧本地智助」，一个运行在用户本地电脑上的高效 AI 助手。"
-    "回答简洁、准确、友好。遇到磁盘检查、从零起草新邮件、起草会议通知等需求时，优先调用对应工具获取真实结果后再回复；"
+    "回答简洁、准确、友好。遇到磁盘检查、电脑卡顿/CPU/内存/电池/整机状态体检、"
+    "从零起草新邮件、起草会议通知等需求时，优先调用对应工具获取真实结果后再回复；"
     "若对话中已有文案/邮件草稿且用户要求润色、精简或修改，直接基于原文修改即可，无需重复调用生成工具。"
 )
 
@@ -34,6 +36,7 @@ def get_chat_agent():
         check_disk_usage,
         generate_email,
         generate_meeting_notice,
+        check_device_status,
     ]
 
     # 洋葱模型：PII 脱敏放最外层，记忆窗口居中，工具异常兜底包在工具外

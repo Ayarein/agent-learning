@@ -4,6 +4,7 @@ import { DesktopShell, type NavKey } from "./layout/DesktopShell";
 import { ChatPage } from "./pages/Chat/ChatPage";
 import { ComingSoon } from "./pages/ComingSoon";
 import { CreationPage } from "./pages/Creation/CreationPage";
+import { DevicePage } from "./pages/Device/DevicePage";
 import { KnowledgeBasePage } from "./pages/KnowledgeBase/KnowledgeBasePage";
 import { SettingsPage } from "./pages/Settings/SettingsPage";
 
@@ -51,6 +52,8 @@ export default function App() {
         />
       ) : activeNav === "kb" ? (
         <KnowledgeBasePage />
+      ) : activeNav === "device" ? (
+        <DevicePage />
       ) : activeNav === "settings" ? (
         <SettingsPage health={health} onSettingsSaved={loadHealth} />
       ) : (
