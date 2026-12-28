@@ -6,6 +6,7 @@ import { ComingSoon } from "./pages/ComingSoon";
 import { CreationPage } from "./pages/Creation/CreationPage";
 import { DevicePage } from "./pages/Device/DevicePage";
 import { KnowledgeBasePage } from "./pages/KnowledgeBase/KnowledgeBasePage";
+import { MeetingPage } from "./pages/Meeting/MeetingPage";
 import { SettingsPage } from "./pages/Settings/SettingsPage";
 
 export default function App() {
@@ -52,6 +53,8 @@ export default function App() {
         />
       ) : activeNav === "kb" ? (
         <KnowledgeBasePage />
+      ) : activeNav === "meeting" ? (
+        <MeetingPage />
       ) : activeNav === "device" ? (
         <DevicePage />
       ) : activeNav === "settings" ? (

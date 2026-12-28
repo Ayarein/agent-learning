@@ -79,12 +79,10 @@ export function ChatPage({
   }, []);
 
   useEffect(() => {
-    loadSessions().then((list) => {
+    loadSessions().then(() => {
       if (initialSessionId) {
         setActiveId(initialSessionId);
         onConsumedInitialSession?.();
-      } else if (list.length > 0) {
-        setActiveId((prev) => prev ?? list[0].id);
       }
     });
   }, [loadSessions, initialSessionId, onConsumedInitialSession]);
