@@ -8,6 +8,7 @@ import { DevicePage } from "./pages/Device/DevicePage";
 import { KnowledgeBasePage } from "./pages/KnowledgeBase/KnowledgeBasePage";
 import { MeetingPage } from "./pages/Meeting/MeetingPage";
 import { SettingsPage } from "./pages/Settings/SettingsPage";
+import { ToolsPage } from "./pages/Tools/ToolsPage";
 
 export default function App() {
   const [activeNav, setActiveNav] = useState<NavKey>("chat");
@@ -57,6 +58,8 @@ export default function App() {
         <MeetingPage />
       ) : activeNav === "device" ? (
         <DevicePage />
+      ) : activeNav === "tools" ? (
+        <ToolsPage />
       ) : activeNav === "settings" ? (
         <SettingsPage health={health} onSettingsSaved={loadHealth} />
       ) : (

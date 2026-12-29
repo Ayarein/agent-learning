@@ -41,7 +41,7 @@ def get_db() -> Iterator[sqlite3.Connection]:
 
 
 def init_db() -> None:
-    """初始化WAL模式、创建6张核心表并预置默认知识库。"""
+    """初始化WAL模式、创建7张核心表并预置默认知识库。"""
     with get_db() as conn:
         # 启用 WAL 模式：读写不互相阻塞
         conn.execute("PRAGMA journal_mode = WAL;")
@@ -107,10 +107,21 @@ def init_db() -> None:
                 updated_at      TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS notes (
+                id         TEXT PRIMARY KEY,
+                title      TEXT NOT NULL DEFAULT '',
+                content    TEXT NOT NULL DEFAULT '',
+                color      TEXT NOT NULL DEFAULT 'default',
+                pinned     INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
             -- 常用查询索引：按会话拉取消息、按知识库拉取文档
             CREATE INDEX IF NOT EXISTS idx_messages_session_id ON messages(session_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_kb_documents_kb_id ON kb_documents(kb_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_meetings_updated_at ON meetings(updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_notes_pinned_updated ON notes(pinned DESC, updated_at DESC);
             """
         )
 

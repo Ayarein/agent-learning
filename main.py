@@ -16,6 +16,7 @@ from src.api.settings import router as settings_router
 from src.api.creation import router as creation_router
 from src.api.device import router as device_router
 from src.api.meeting import router as meeting_router
+from src.api.notes import router as notes_router
 from src.storage.db import init_db
 
 
@@ -54,6 +55,7 @@ app.include_router(settings_router)
 app.include_router(creation_router)
 app.include_router(device_router)
 app.include_router(meeting_router)
+app.include_router(notes_router)
 
 
 # 4.前端静态产物托管（必须写在所有 /api/* 路由之后）

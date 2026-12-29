@@ -36,8 +36,8 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "kb", label: "本地知识库", icon: BookOpen, group: "core" },
   { key: "meeting", label: "智能会议", icon: Mic, group: "core" },
   { key: "device", label: "设备管家", icon: Cpu, group: "core" },
+  { key: "tools", label: "工具集", icon: Wrench, group: "core" },
   { key: "settings", label: "设置中心", icon: Settings, group: "core" },
-  { key: "tools", label: "工具集", icon: Wrench, group: "soon" },
 ];
 
 interface DesktopShellProps {
@@ -142,32 +142,34 @@ export function DesktopShell({
             })}
           </div>
 
-          <div className="space-y-1">
-            {!collapsed && (
-              <div className="px-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-text-muted">
-                后续扩展
-              </div>
-            )}
-            {soonItems.map((item) => {
-              const Icon = item.icon;
-              const active = activeNav === item.key;
-              return (
-                <button
-                  key={item.key}
-                  onClick={() => onSelectNav(item.key)}
-                  title={collapsed ? item.label : undefined}
-                  className={`flex w-full items-center gap-3 rounded-full px-3 py-2 text-sm transition-colors ${
-                    active
-                      ? "bg-accent-soft text-accent font-medium"
-                      : "text-text-muted hover:bg-surface-hover hover:text-text-secondary"
-                  } ${collapsed ? "justify-center px-0" : ""}`}
-                >
-                  <Icon className="h-[17px] w-[17px] shrink-0" />
-                  {!collapsed && <span className="truncate">{item.label}</span>}
-                </button>
-              );
-            })}
-          </div>
+          {soonItems.length > 0 && (
+            <div className="space-y-1">
+              {!collapsed && (
+                <div className="px-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-text-muted">
+                  后续扩展
+                </div>
+              )}
+              {soonItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeNav === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    onClick={() => onSelectNav(item.key)}
+                    title={collapsed ? item.label : undefined}
+                    className={`flex w-full items-center gap-3 rounded-full px-3 py-2 text-sm transition-colors ${
+                      active
+                        ? "bg-accent-soft text-accent font-medium"
+                        : "text-text-muted hover:bg-surface-hover hover:text-text-secondary"
+                    } ${collapsed ? "justify-center px-0" : ""}`}
+                  >
+                    <Icon className="h-[17px] w-[17px] shrink-0" />
+                    {!collapsed && <span className="truncate">{item.label}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </nav>
 
         {/* 底部版本提示 */}
