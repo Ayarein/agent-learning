@@ -1,22 +1,52 @@
+@import "tailwindcss";
 @import "./styles/tokens.css";
+@import "./components/detent/detent.css";
 
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@theme inline {
+  --color-shell: var(--md-bg-shell);
+  --color-canvas: var(--md-bg-canvas);
+  --color-sidebar: var(--md-bg-sidebar);
+  --color-surface: var(--md-bg-surface);
+  --color-surface-hover: var(--md-bg-surface-hover);
+  --color-primary: var(--md-primary);
+  --color-primary-hover: var(--md-primary-hover);
+  --color-primary-ink: var(--md-primary-ink);
+  --color-accent: var(--md-accent);
+  --color-accent-hover: var(--md-accent-hover);
+  --color-accent-soft: var(--md-accent-soft);
+  --color-text-primary: var(--md-text-primary);
+  --color-text-secondary: var(--md-text-secondary);
+  --color-text-muted: var(--md-text-muted);
+  --color-border: var(--md-border);
+}
 
 @layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--md-border);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
   html,
   body,
   #root {
     height: 100%;
     margin: 0;
-    background-color: var(--md-bg-canvas);
+    background-color: var(--md-bg-shell);
     color: var(--md-text-primary);
-    font-family: "PingFang SC", "Segoe UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: "Inter", "PingFang SC", "Segoe UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+    font-feature-settings: "cv11", "ss01";
     -webkit-font-smoothing: antialiased;
   }
 
-  /* 细腻桌面滚动条 */
+  /* 极简细腻滚动条 */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -25,10 +55,21 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: rgba(156, 163, 175, 0.35);
+    background: rgba(113, 113, 122, 0.28);
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(107, 114, 128, 0.55);
+    background: rgba(113, 113, 122, 0.48);
   }
+}
+
+/* Detent 卡片发丝线边框与轻压反馈 */
+.dt-card {
+  background-color: var(--md-bg-canvas);
+  box-shadow: var(--md-card-shadow);
+}
+
+.dt-leaf {
+  background-color: var(--md-bg-canvas);
+  box-shadow: var(--md-leaf-shadow);
 }

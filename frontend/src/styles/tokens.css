@@ -1,19 +1,29 @@
-/* 联想天禧工作台浅色视觉系统（预留深色主题变量） */
-:root {
-  --md-bg-canvas: #ffffff;
-  --md-bg-sidebar: #f7f8fa;
-  --md-bg-surface: #f3f5f8;
-  --md-bg-surface-hover: #eaeef4;
+/* Detent 极简灰白双层桌面视觉体系（95% 黑白灰 + 深炭黑主操作键 + 克制天禧蓝点缀） */
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --md-bg-shell: #eeeef0;
+  --md-bg-canvas: #fdfdfd;
+  --md-bg-sidebar: #eeeef0;
+  --md-bg-surface: #f4f4f6;
+  --md-bg-surface-hover: #e7e7eb;
+
+  --md-primary: #18181b;
+  --md-primary-hover: #27272a;
+  --md-primary-ink: #ffffff;
 
   --md-accent: #2563eb;
   --md-accent-hover: #1d4ed8;
   --md-accent-soft: #eff6ff;
 
-  --md-text-primary: #111827;
-  --md-text-secondary: #4b5563;
-  --md-text-muted: #6b7280;
+  --md-text-primary: #18181b;
+  --md-text-secondary: #52525b;
+  --md-text-muted: #71717a;
 
-  --md-border: #e5e7eb;
+  --md-border: rgba(24, 24, 27, 0.09);
+  --md-border-strong: rgba(24, 24, 27, 0.15);
+  --md-leaf-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04);
+  --md-card-shadow: 0 0 0 0.5px rgba(21, 22, 26, 0.08), 0 1px 2px rgba(21, 22, 26, 0.04);
 
   --md-success: #16a34a;
   --md-success-soft: #ecfdf5;
@@ -23,20 +33,37 @@
   --md-error-soft: #fef2f2;
 }
 
-/* 预留深色主题变量 */
-[data-theme="dark"] {
-  --md-bg-canvas: #111317;
-  --md-bg-sidebar: #181b21;
-  --md-bg-surface: #22262f;
-  --md-bg-surface-hover: #2c313d;
+/* Detent 暗色模式（同步支持 [data-theme="dark"] 与 .dark） */
+[data-theme="dark"],
+.dark {
+  color-scheme: dark;
+  --md-bg-shell: #0a0a0b;
+  --md-bg-canvas: #111113;
+  --md-bg-sidebar: #0a0a0b;
+  --md-bg-surface: #18181b;
+  --md-bg-surface-hover: #222226;
+
+  --md-primary: #ededed;
+  --md-primary-hover: #ffffff;
+  --md-primary-ink: #111113;
 
   --md-accent: #60a5fa;
   --md-accent-hover: #93c5fd;
-  --md-accent-soft: #1e293b;
+  --md-accent-soft: rgba(96, 165, 250, 0.14);
 
-  --md-text-primary: #f3f4f6;
-  --md-text-secondary: #d1d5db;
-  --md-text-muted: #9ca3af;
+  --md-text-primary: #f4f4f5;
+  --md-text-secondary: #a1a1aa;
+  --md-text-muted: #71717a;
 
-  --md-border: #2e3440;
+  --md-border: rgba(255, 255, 255, 0.09);
+  --md-border-strong: rgba(255, 255, 255, 0.16);
+  --md-leaf-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 0 0 0.5px rgba(255, 255, 255, 0.1);
+  --md-card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 0 0 0.5px rgba(255, 255, 255, 0.09);
+
+  --md-success: #4ade80;
+  --md-success-soft: rgba(74, 222, 128, 0.12);
+  --md-warning: #fbbf24;
+  --md-warning-soft: rgba(251, 191, 36, 0.12);
+  --md-error: #f87171;
+  --md-error-soft: rgba(248, 113, 113, 0.12);
 }
