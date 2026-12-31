@@ -5,6 +5,9 @@ export interface HealthStatus {
   model_mode?: "local" | "cloud";
   active_chat_model: string;
   active_embedding_model: string;
+  local_chat_model?: string;
+  cloud_model?: string;
+  cloud_base_url?: string;
   models: string[];
   ollama_error: string | null;
 }

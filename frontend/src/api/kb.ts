@@ -24,6 +24,14 @@ export interface RetrieveResult {
   source: string;
   content: string;
   score: number;
+  chunk_index?: number | null;
+  doc_id?: string | null;
+}
+
+export interface DocumentContent {
+  id: string;
+  filename: string;
+  content: string;
 }
 
 async function readError(resp: Response): Promise<string> {
@@ -94,6 +102,12 @@ export async function deleteDocument(kbId: string, docId: string): Promise<void>
     method: "DELETE",
   });
   if (!resp.ok) throw new Error(await readError(resp));
+}
+
+export async function getDocumentContent(kbId: string, docId: string): Promise<DocumentContent> {
+  const resp = await fetch(`/api/kbs/${kbId}/documents/${docId}/content`);
+  if (!resp.ok) throw new Error(await readError(resp));
+  return resp.json();
 }
 
 export async function retrieveDocuments(

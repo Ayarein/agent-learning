@@ -14,13 +14,30 @@ export interface ToolCallRecord {
   status?: "running" | "done";
 }
 
+export interface SourceReference {
+  source: string;
+  content: string;
+  score?: number;
+  chunk_index?: number | null;
+  doc_id?: string | null;
+}
+
+export interface RunMeta {
+  model?: string;
+  model_mode?: "local" | "cloud" | string;
+  endpoint?: string;
+  elapsed_ms?: number;
+  mode?: "rag" | "agent" | string;
+}
+
 export interface ChatMessage {
   id: string;
   session_id: string;
   role: "user" | "assistant";
   content: string;
-  sources?: Array<{ source: string; content: string; score?: number }>;
+  sources?: SourceReference[];
   tool_calls?: ToolCallRecord[];
+  meta?: RunMeta;
   created_at: string;
 }
 
@@ -28,8 +45,8 @@ export type StreamEvent =
   | { type: "token"; content: string }
   | { type: "tool_start"; tool: string; input: unknown }
   | { type: "tool_end"; tool: string; output: string }
-  | { type: "sources"; sources: Array<{ source: string; content: string; score?: number }> }
-  | { type: "done"; message_id: string }
+  | { type: "sources"; sources: SourceReference[] }
+  | { type: "done"; message_id: string; meta?: RunMeta }
   | { type: "error"; message: string };
 
 export async function listSessions(keyword?: string): Promise<Session[]> {
@@ -76,7 +93,12 @@ export async function listMessages(sessionId: string): Promise<ChatMessage[]> {
 }
 
 export async function streamChat(
-  params: { session_id: string; question: string; kb_id?: string | null },
+  params: {
+    session_id: string;
+    question: string;
+    kb_id?: string | null;
+    selected_sources?: SourceReference[];
+  },
   onEvent: (event: StreamEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {

@@ -1,42 +1,42 @@
-/* Google Material 3 / Gemini 极简扁平色板（浅色优先，预留暗色变量） */
+/* 联想天禧工作台浅色视觉系统（预留深色主题变量） */
 :root {
   --md-bg-canvas: #ffffff;
-  --md-bg-sidebar: #f8f9fa;
-  --md-bg-surface: #f0f4f9;
-  --md-bg-surface-hover: #e8edf5;
+  --md-bg-sidebar: #f7f8fa;
+  --md-bg-surface: #f3f5f8;
+  --md-bg-surface-hover: #eaeef4;
 
-  --md-accent: #1a73e8;
-  --md-accent-hover: #1765cc;
-  --md-accent-soft: #e8f0fe;
+  --md-accent: #2563eb;
+  --md-accent-hover: #1d4ed8;
+  --md-accent-soft: #eff6ff;
 
-  --md-text-primary: #1f1f1f;
-  --md-text-secondary: #444746;
-  --md-text-muted: #747775;
+  --md-text-primary: #111827;
+  --md-text-secondary: #4b5563;
+  --md-text-muted: #6b7280;
 
-  --md-border: #e0e3e7;
+  --md-border: #e5e7eb;
 
-  --md-success: #1e8e3e;
-  --md-success-soft: #e6f4ea;
-  --md-warning: #e37400;
-  --md-warning-soft: #fef7e0;
-  --md-error: #d93025;
-  --md-error-soft: #fce8e6;
+  --md-success: #16a34a;
+  --md-success-soft: #ecfdf5;
+  --md-warning: #d97706;
+  --md-warning-soft: #fffbeb;
+  --md-error: #dc2626;
+  --md-error-soft: #fef2f2;
 }
 
-/* 预留深色主题变量（Phase 7 启用） */
+/* 预留深色主题变量 */
 [data-theme="dark"] {
-  --md-bg-canvas: #131314;
-  --md-bg-sidebar: #1e1f20;
-  --md-bg-surface: #282a2c;
-  --md-bg-surface-hover: #333537;
+  --md-bg-canvas: #111317;
+  --md-bg-sidebar: #181b21;
+  --md-bg-surface: #22262f;
+  --md-bg-surface-hover: #2c313d;
 
-  --md-accent: #8ab4f8;
-  --md-accent-hover: #aecbfa;
-  --md-accent-soft: #1f3352;
+  --md-accent: #60a5fa;
+  --md-accent-hover: #93c5fd;
+  --md-accent-soft: #1e293b;
 
-  --md-text-primary: #e3e3e3;
-  --md-text-secondary: #c4c7c5;
-  --md-text-muted: #8e918f;
+  --md-text-primary: #f3f4f6;
+  --md-text-secondary: #d1d5db;
+  --md-text-muted: #9ca3af;
 
-  --md-border: #3c4043;
+  --md-border: #2e3440;
 }

@@ -88,6 +88,27 @@ export async function updateMeetingDetail(
   return resp.json();
 }
 
+export async function exportDocx(title: string, content: string): Promise<void> {
+  const resp = await fetch("/api/meetings/export-docx", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title, content }),
+  });
+  if (!resp.ok) {
+    throw new Error(await extractError(resp));
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  const safeName = (title || "文档成果").replace(/[\\/:*?"<>|]+/g, "_");
+  a.download = `${safeName}.docx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 export async function deleteMeeting(meetingId: string): Promise<void> {
   const resp = await fetch(`/api/meetings/${encodeURIComponent(meetingId)}`, {
     method: "DELETE",

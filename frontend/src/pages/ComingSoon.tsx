@@ -4,39 +4,34 @@ import type { NavKey } from "../layout/DesktopShell";
 
 const PAGE_META: Record<NavKey, { title: string; phase: string; desc: string }> = {
   chat: {
-    title: "智能对话",
-    phase: "Phase 1 · 即将构建",
-    desc: "持久化多轮会话、SSE 真流式 Markdown 渲染、工具调用状态可视化与知识库胶囊切换。",
+    title: "新对话",
+    phase: "已就绪",
+    desc: "持久化多轮会话、SSE 流式 Markdown 渲染、引用原文定位与端云模型一键切换。",
   },
   kb: {
-    title: "本地知识库",
-    phase: "Phase 2 · 即将构建",
-    desc: "多知识库管理、PDF/Word/TXT/Excel 上传入库、ChromaDB + bge-m3 语义检索测试与原文溯源。",
+    title: "我的资料",
+    phase: "已就绪",
+    desc: "多知识库管理、PDF/Word/TXT/Excel 上传入库、语义检索测试与原文溯源。",
   },
-  settings: {
-    title: "设置中心",
-    phase: "Phase 3 · 即将构建",
-    desc: "本地 Ollama 模型切换、云端 OpenAI 兼容接口配置、RAG 检索阈值调优与数据清理。",
-  },
-  creation: {
-    title: "创作中心",
-    phase: "Phase 4 · 规划中",
-    desc: "办公文案（邮件/周报/通知/方案）、内容润色翻译与结构化大纲生成。",
-  },
-  device: {
-    title: "设备管家",
-    phase: "Phase 5 · 规划中",
-    desc: "基于 psutil 实时监控 CPU/内存/磁盘/电池状态与一键体检建议。",
-  },
-  meeting: {
-    title: "智能会议",
-    phase: "Phase 6 · 规划中",
-    desc: "导入会议转写文本，自动生成议题、结论与待办清单。",
+  results: {
+    title: "我的成果",
+    phase: "已就绪",
+    desc: "会议纪要与创作草稿统一归档、在线修订与 Word/Markdown 导出。",
   },
   tools: {
-    title: "工具集",
-    phase: "Phase 7 · 规划中",
-    desc: "本地轻量办公工具集合与主题/快捷键增强。",
+    title: "小工具",
+    phase: "已就绪",
+    desc: "本地轻量便签与日常办公辅助工具。",
+  },
+  connections: {
+    title: "连接应用",
+    phase: "已就绪",
+    desc: "系统状态监控、硬件诊断与对话 Agent 工具连接管理。",
+  },
+  settings: {
+    title: "设置",
+    phase: "已就绪",
+    desc: "本机 Ollama 与云端 OpenAI 兼容模型配置、RAG 检索阈值调优与数据清理。",
   },
 };
 
