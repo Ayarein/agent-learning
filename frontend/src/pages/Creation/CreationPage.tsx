@@ -17,6 +17,7 @@ import {
   streamCreation,
   type CreationTemplate,
 } from "../../api/creation";
+import { exportDocx } from "../../api/meeting";
 import { MarkdownContent } from "../Chat/MarkdownContent";
 
 const CATEGORIES: Array<{ key: string; label: string }> = [
@@ -204,6 +205,19 @@ export function CreationPage({ onOpenChatSession }: CreationPageProps) {
     URL.revokeObjectURL(url);
     setExportNotice(`已下载到浏览器默认下载目录：${filename}`);
     setTimeout(() => setExportNotice(null), 4000);
+  };
+
+  const handleExportWord = async () => {
+    if (!output.trim() || !activeTemplate) return;
+    setError(null);
+    setExportNotice(null);
+    try {
+      await exportDocx(activeTemplate.name, output);
+      setExportNotice(`已导出 Word 文档：${activeTemplate.name}.docx`);
+      setTimeout(() => setExportNotice(null), 4000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "导出 Word 失败");
+    }
   };
 
   const handleSendToChat = async () => {
@@ -470,6 +484,15 @@ export function CreationPage({ onOpenChatSession }: CreationPageProps) {
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>导出 MD</span>
+              </button>
+
+              <button
+                onClick={handleExportWord}
+                disabled={!output.trim()}
+                className="flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover disabled:opacity-40"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>导出 Word</span>
               </button>
 
               <button
