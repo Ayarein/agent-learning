@@ -117,12 +117,47 @@ def init_db() -> None:
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS projects (
+                id          TEXT PRIMARY KEY,
+                name        TEXT NOT NULL,
+                folder_path TEXT NOT NULL,
+                kb_id       TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                created_at  TEXT NOT NULL,
+                updated_at  TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS project_synced_files (
+                id         TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                rel_path   TEXT NOT NULL,
+                abs_path   TEXT NOT NULL,
+                file_size  INTEGER NOT NULL DEFAULT 0,
+                mtime      REAL NOT NULL DEFAULT 0,
+                doc_id     TEXT NOT NULL,
+                synced_at  TEXT NOT NULL,
+                UNIQUE(project_id, rel_path),
+                FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+            );
+
             -- 常用查询索引：按会话拉取消息、按知识库拉取文档
             CREATE INDEX IF NOT EXISTS idx_messages_session_id ON messages(session_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_kb_documents_kb_id ON kb_documents(kb_id, created_at);
             CREATE INDEX IF NOT EXISTS idx_meetings_updated_at ON meetings(updated_at DESC);
             CREATE INDEX IF NOT EXISTS idx_notes_pinned_updated ON notes(pinned DESC, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_project_files_pid ON project_synced_files(project_id, rel_path);
             """
+        )
+
+        # 幂等迁移：为老库 sessions 补齐 project_id 列
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(sessions)").fetchall()
+        }
+        if "project_id" not in cols:
+            conn.execute("ALTER TABLE sessions ADD COLUMN project_id TEXT")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_project_id ON sessions(project_id, updated_at DESC)"
         )
 
         # 预置默认知识库（已存在则忽略，保证幂等）

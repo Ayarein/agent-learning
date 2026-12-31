@@ -136,6 +136,22 @@ class DesktopApi:
         path.write_text(content, encoding="utf-8")
         return {"ok": True, "cancelled": False, "path": str(path)}
 
+    def pick_folder(self) -> dict[str, object]:
+        if self._window is None:
+            return {"ok": False, "cancelled": False, "error": "桌面窗口未就绪"}
+
+        dialog_type = (
+            webview.FileDialog.FOLDER
+            if hasattr(webview, "FileDialog")
+            else webview.FOLDER_DIALOG
+        )
+        result = self._window.create_file_dialog(dialog_type)
+        if not result:
+            return {"ok": False, "cancelled": True, "path": ""}
+
+        folder_path = result[0] if isinstance(result, (list, tuple)) else str(result)
+        return {"ok": True, "cancelled": False, "path": str(Path(folder_path).resolve())}
+
 
 def main() -> None:
     port = _pick_port(HOST)

@@ -10,11 +10,13 @@ _UNSET = object()
 
 
 def _row_to_session(row) -> dict[str, Any]:
+    keys = row.keys()
     return {
         "id": row["id"],
         "title": row["title"],
         "pinned": bool(row["pinned"]),
         "kb_id": row["kb_id"],
+        "project_id": row["project_id"] if "project_id" in keys else None,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -32,16 +34,20 @@ def _row_to_message(row) -> dict[str, Any]:
     }
 
 
-def create_session(title: str = "新对话", kb_id: str | None = None) -> dict[str, Any]:
+def create_session(
+    title: str = "新对话",
+    kb_id: str | None = None,
+    project_id: str | None = None,
+) -> dict[str, Any]:
     session_id = uuid.uuid4().hex
     now = utc_now()
     with get_db() as conn:
         conn.execute(
             """
-            INSERT INTO sessions (id, title, pinned, kb_id, created_at, updated_at)
-            VALUES (?, ?, 0, ?, ?, ?)
+            INSERT INTO sessions (id, title, pinned, kb_id, project_id, created_at, updated_at)
+            VALUES (?, ?, 0, ?, ?, ?, ?)
             """,
-            (session_id, title, kb_id, now, now),
+            (session_id, title, kb_id, project_id, now, now),
         )
         row = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
     return _row_to_session(row)
@@ -77,6 +83,7 @@ def update_session(
     title: str | None = None,
     pinned: bool | None = None,
     kb_id: Any = _UNSET,
+    project_id: Any = _UNSET,
 ) -> dict[str, Any] | None:
     fields: list[str] = []
     params: list[Any] = []
@@ -90,6 +97,9 @@ def update_session(
     if kb_id is not _UNSET:
         fields.append("kb_id = ?")
         params.append(kb_id)
+    if project_id is not _UNSET:
+        fields.append("project_id = ?")
+        params.append(project_id)
 
     if not fields:
         return get_session(session_id)

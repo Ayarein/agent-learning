@@ -1,22 +1,25 @@
 """L2 应用服务层：本地知识库管理、文档上传入库、删除同步与纯检索测试。"""
 
 import asyncio
+import json
 import shutil
 import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from src.core.rag import rag_engine
 from src.storage import kb_repo
 from src.storage.db import BASE_DIR
+from src.storage.settings_repo import get_settings
 
 router = APIRouter(prefix="/api", tags=["kb"])
 
 UPLOADS_DIR = BASE_DIR / "uploads"
-ALLOWED_EXTENSIONS = {".pdf", ".docx", ".doc", ".txt", ".md", ".xlsx"}
+ALLOWED_EXTENSIONS = {".pdf", ".docx", ".doc", ".txt", ".md", ".xlsx", ".csv"}
 
 
 class KBCreateRequest(BaseModel):
@@ -146,6 +149,197 @@ async def upload_document(
         )
 
     return updated or kb_repo.get_document(doc_id)  # type: ignore[return-value]
+
+
+@router.post("/kbs/{kb_id}/documents/stream")
+async def upload_document_stream(
+    kb_id: str,
+    request: Request,
+    file: UploadFile = File(...),
+):
+    """分阶段 SSE 流式入库：上传 → 解析文档 → 分批本机向量化 → 已入库（支持单文件取消清理）。"""
+    if kb_repo.get_kb(kb_id) is None:
+        raise HTTPException(status_code=404, detail="知识库不存在")
+
+    original_name = Path(file.filename or "unnamed").name
+    ext = Path(original_name).suffix.lower()
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持的文件类型：{ext or '无后缀'}，仅支持 {', '.join(sorted(ALLOWED_EXTENSIONS))}",
+        )
+
+    content = await file.read()
+    doc_id = uuid.uuid4().hex
+    kb_dir = UPLOADS_DIR / kb_id
+    kb_dir.mkdir(parents=True, exist_ok=True)
+    save_path = kb_dir / f"{doc_id}{ext}"
+
+    def _sse(payload: dict[str, Any]) -> str:
+        return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    async def _cleanup_cancelled() -> None:
+        await asyncio.to_thread(rag_engine.delete_document, doc_id, kb_id)
+        save_path.unlink(missing_ok=True)
+        kb_repo.delete_document(doc_id)
+
+    async def event_stream():
+        await asyncio.to_thread(save_path.write_bytes, content)
+        kb_repo.create_document(
+            doc_id=doc_id,
+            kb_id=kb_id,
+            filename=original_name,
+            file_path=str(save_path),
+            file_size=len(content),
+        )
+        yield _sse(
+            {
+                "stage": "uploading",
+                "percent": 18,
+                "message": "文件已接收，准备解析",
+                "doc_id": doc_id,
+            }
+        )
+
+        try:
+            if await request.is_disconnected():
+                await _cleanup_cancelled()
+                return
+
+            yield _sse(
+                {
+                    "stage": "parsing",
+                    "percent": 38,
+                    "message": "正在解析文档内容",
+                    "doc_id": doc_id,
+                }
+            )
+            text = await asyncio.to_thread(rag_engine._parse_file, str(save_path))
+            if not text.strip():
+                updated = kb_repo.update_document_status(
+                    doc_id=doc_id,
+                    status="failed",
+                    chunk_count=0,
+                    error_msg="文档内容为空或解析失败",
+                )
+                yield _sse(
+                    {
+                        "stage": "failed",
+                        "percent": 100,
+                        "error": "文档内容为空或解析失败",
+                        "document": updated,
+                    }
+                )
+                return
+
+            chunks = rag_engine._text_splitter.split_text(text)
+            if not chunks:
+                updated = kb_repo.update_document_status(
+                    doc_id=doc_id,
+                    status="failed",
+                    chunk_count=0,
+                    error_msg="文档切片为空",
+                )
+                yield _sse(
+                    {
+                        "stage": "failed",
+                        "percent": 100,
+                        "error": "文档切片为空",
+                        "document": updated,
+                    }
+                )
+                return
+
+            cfg = get_settings()
+            embed_model = cfg.get("embedding_model", "bge-m3")
+            total_chunks = len(chunks)
+            yield _sse(
+                {
+                    "stage": "embedding",
+                    "percent": 55,
+                    "message": f"正在本机向量化（0/{total_chunks} 段 · {embed_model}）",
+                    "chunk_count": total_chunks,
+                    "doc_id": doc_id,
+                }
+            )
+
+            collection = rag_engine.get_collection(kb_id)
+            batch_size = 16
+            embedded_so_far = 0
+
+            for start in range(0, total_chunks, batch_size):
+                if await request.is_disconnected():
+                    await _cleanup_cancelled()
+                    return
+
+                batch_chunks = chunks[start : start + batch_size]
+                batch_embeddings = await asyncio.to_thread(
+                    rag_engine._embeddings.embed_documents, batch_chunks
+                )
+                batch_metadatas = [
+                    {"source": original_name, "chunk_index": start + i, "doc_id": doc_id}
+                    for i in range(len(batch_chunks))
+                ]
+                batch_ids = [f"{doc_id}_chunk_{start + i}" for i in range(len(batch_chunks))]
+                await asyncio.to_thread(
+                    collection.add,
+                    documents=batch_chunks,
+                    embeddings=batch_embeddings,
+                    metadatas=batch_metadatas,
+                    ids=batch_ids,
+                )
+                embedded_so_far += len(batch_chunks)
+                pct = min(96, 55 + int((embedded_so_far / total_chunks) * 41))
+                yield _sse(
+                    {
+                        "stage": "embedding",
+                        "percent": pct,
+                        "message": f"正在本机向量化（{embedded_so_far}/{total_chunks} 段 · {embed_model}）",
+                        "chunk_count": total_chunks,
+                        "doc_id": doc_id,
+                    }
+                )
+
+            updated = kb_repo.update_document_status(
+                doc_id=doc_id,
+                status="completed",
+                chunk_count=total_chunks,
+            )
+            yield _sse(
+                {
+                    "stage": "completed",
+                    "percent": 100,
+                    "message": f"已入库（{total_chunks} 段）",
+                    "document": updated or kb_repo.get_document(doc_id),
+                }
+            )
+        except asyncio.CancelledError:
+            await _cleanup_cancelled()
+            raise
+        except Exception as e:
+            updated = kb_repo.update_document_status(
+                doc_id=doc_id,
+                status="failed",
+                chunk_count=0,
+                error_msg=str(e),
+            )
+            yield _sse(
+                {
+                    "stage": "failed",
+                    "percent": 100,
+                    "error": str(e),
+                    "document": updated,
+                }
+            )
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.get("/kbs/{kb_id}/documents/{doc_id}/content")

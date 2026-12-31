@@ -10,7 +10,8 @@ from pydantic import BaseModel
 
 from src.core.agent import stream_agent_events
 from src.core.rag import rag_engine
-from src.storage import kb_repo, session_repo
+from src.core.web_reader import extract_urls, fetch_public_webpage
+from src.storage import kb_repo, project_repo, session_repo
 from src.storage.settings_repo import get_settings
 
 router = APIRouter(prefix="/api", tags=["chat"])
@@ -19,12 +20,20 @@ router = APIRouter(prefix="/api", tags=["chat"])
 class SessionCreateRequest(BaseModel):
     title: str = "新对话"
     kb_id: str | None = None
+    project_id: str | None = None
 
 
 class SessionUpdateRequest(BaseModel):
     title: str | None = None
     pinned: bool | None = None
     kb_id: str | None = None
+    project_id: str | None = None
+
+
+class WebAttachmentItem(BaseModel):
+    url: str
+    title: str = ""
+    content: str = ""
 
 
 class ChatRequest(BaseModel):
@@ -32,6 +41,8 @@ class ChatRequest(BaseModel):
     question: str
     kb_id: str | None = None
     selected_sources: list[dict[str, Any]] | None = None
+    web_attachments: list[WebAttachmentItem] | None = None
+    auto_web_fetch: bool = False
 
 
 def _sse(payload: dict[str, Any]) -> str:
@@ -46,20 +57,38 @@ async def list_sessions(keyword: str | None = Query(default=None)) -> dict[str, 
 
 @router.post("/sessions")
 async def create_session(body: SessionCreateRequest) -> dict[str, Any]:
-    return session_repo.create_session(title=body.title, kb_id=body.kb_id)
+    kb_id = body.kb_id
+    project_id = body.project_id
+    if project_id:
+        proj = project_repo.get_project(project_id)
+        if proj is None:
+            raise HTTPException(status_code=404, detail="项目不存在")
+        if kb_id is None:
+            kb_id = proj["kb_id"]
+    return session_repo.create_session(title=body.title, kb_id=kb_id, project_id=project_id)
 
 
 @router.patch("/sessions/{session_id}")
 async def update_session(session_id: str, body: SessionUpdateRequest) -> dict[str, Any]:
-    # 用 model_fields_set 区分“未传 kb_id”与“显式传 kb_id=null 清空”
+    # 用 model_fields_set 区分“未传字段”与“显式传 null 清空”
     kb_id: Any = (
         body.kb_id if "kb_id" in body.model_fields_set else session_repo._UNSET
     )
+    project_id: Any = (
+        body.project_id if "project_id" in body.model_fields_set else session_repo._UNSET
+    )
+    if project_id not in (session_repo._UNSET, None):
+        proj = project_repo.get_project(project_id)
+        if proj is None:
+            raise HTTPException(status_code=404, detail="项目不存在")
+        if kb_id is session_repo._UNSET:
+            kb_id = proj["kb_id"]
     updated = session_repo.update_session(
         session_id=session_id,
         title=body.title,
         pinned=body.pinned,
         kb_id=kb_id,
+        project_id=project_id,
     )
     if updated is None:
         raise HTTPException(status_code=404, detail="会话不存在")
@@ -91,10 +120,14 @@ async def chat(body: ChatRequest):
     if session is None:
         raise HTTPException(status_code=404, detail="会话不存在")
 
-    # 校验本次生效的知识库（请求显式传值优先，否则沿用会话默认绑定）
+    # 校验本次生效的知识库（请求显式传值优先，否则沿用会话或所属项目绑定）
     effective_kb_id = (
         body.kb_id if "kb_id" in body.model_fields_set else session["kb_id"]
     )
+    if effective_kb_id is None and session.get("project_id"):
+        proj = project_repo.get_project(session["project_id"])
+        if proj is not None:
+            effective_kb_id = proj["kb_id"]
     if effective_kb_id is not None and kb_repo.get_kb(effective_kb_id) is None:
         raise HTTPException(status_code=404, detail="知识库不存在")
 
@@ -125,17 +158,96 @@ async def chat(body: ChatRequest):
         sources: list[dict[str, Any]] = []
 
         try:
+            # 收集本次附加网页 + （开启开关时）自动抓取消息中的公开 URL
+            web_docs: list[dict[str, Any]] = []
+            seen_urls: set[str] = set()
+            for item in body.web_attachments or []:
+                u = item.url.strip()
+                if not u or u in seen_urls:
+                    continue
+                seen_urls.add(u)
+                if item.content.strip():
+                    web_docs.append(
+                        {
+                            "url": u,
+                            "title": item.title.strip() or u,
+                            "content": item.content.strip(),
+                        }
+                    )
+                else:
+                    yield _sse({"type": "tool_start", "tool": "read_webpage", "input": {"url": u}})
+                    tool_calls.append({"tool": "read_webpage", "input": {"url": u}, "output": ""})
+                    try:
+                        fetched = await fetch_public_webpage(u)
+                        web_docs.append(fetched)
+                        summary = f"已读取《{fetched['title']}》（{fetched['char_count']} 字）"
+                        tool_calls[-1]["output"] = summary
+                        yield _sse({"type": "tool_end", "tool": "read_webpage", "output": summary})
+                    except Exception as we:
+                        err_out = f"读取失败：{we}"
+                        tool_calls[-1]["output"] = err_out
+                        yield _sse({"type": "tool_end", "tool": "read_webpage", "output": err_out})
+
+            if body.auto_web_fetch:
+                for u in extract_urls(question):
+                    if u in seen_urls:
+                        continue
+                    seen_urls.add(u)
+                    yield _sse({"type": "tool_start", "tool": "read_webpage", "input": {"url": u}})
+                    tool_calls.append({"tool": "read_webpage", "input": {"url": u}, "output": ""})
+                    try:
+                        fetched = await fetch_public_webpage(u)
+                        web_docs.append(fetched)
+                        summary = f"已读取《{fetched['title']}》（{fetched['char_count']} 字）"
+                        tool_calls[-1]["output"] = summary
+                        yield _sse({"type": "tool_end", "tool": "read_webpage", "output": summary})
+                    except Exception as we:
+                        err_out = f"读取失败：{we}"
+                        tool_calls[-1]["output"] = err_out
+                        yield _sse({"type": "tool_end", "tool": "read_webpage", "output": err_out})
+
+            web_sources = [
+                {
+                    "content": d["content"][:1800],
+                    "source": f"{d['title']} ({d['url']})",
+                    "score": 1.0,
+                }
+                for d in web_docs
+            ]
+
+            effective_question = question
+            effective_history = history
+            if web_docs:
+                web_context = "\n\n".join(
+                    f"[网页 {i + 1}] 标题：{d['title']}\n链接：{d['url']}\n正文：\n{d['content'][:4500]}"
+                    for i, d in enumerate(web_docs)
+                )
+                enriched = (
+                    f"以下是已读取的公开网页内容，请结合这些网页信息回答用户问题：\n\n"
+                    f"{web_context}\n\n用户问题：{question}"
+                )
+                effective_question = enriched
+                effective_history = [*history[:-1], {"role": "user", "content": enriched}]
+
             if effective_kb_id:
                 stream = rag_engine.stream_rag_events(
-                    question,
+                    effective_question,
                     effective_kb_id,
                     history=history[:-1],
                     selected_sources=body.selected_sources,
                 )
             else:
-                stream = stream_agent_events(history)
+                if web_sources:
+                    sources = web_sources
+                    yield _sse({"type": "sources", "sources": sources})
+                stream = stream_agent_events(effective_history)
 
             async for event in stream:
+                if event.get("type") == "sources" and web_sources:
+                    merged_sources = [*(event.get("sources") or []), *web_sources]
+                    sources = merged_sources
+                    yield _sse({"type": "sources", "sources": merged_sources})
+                    continue
                 yield _sse(event)
 
                 etype = event.get("type")
