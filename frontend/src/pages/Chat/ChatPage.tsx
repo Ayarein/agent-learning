@@ -134,6 +134,8 @@ export function ChatPage({
   const trayRef = useRef<PromptTrayHandle | null>(null);
   const pendingKbCreateRef = useRef<Promise<{ id: string; name: string }> | null>(null);
   const selectedKbIdRef = useRef<string | null>(null);
+  const skipFetchSessionIdRef = useRef<string | null>(null);
+  const streamingSessionIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     selectedKbIdRef.current = selectedKbId;
@@ -170,22 +172,41 @@ export function ChatPage({
     }
   }, [prefillPrompt, onConsumedPrefillPrompt]);
 
-  // 切换会话或所属项目时同步消息与绑定的知识库
+  // 仅在切换会话 ID 时拉取消息历史（跳过本轮新建/流式中的会话，并防快切串台）
   useEffect(() => {
     setDrawerState({ open: false, sources: [], activeIndex: 0 });
-    if (activeSessionId) {
-      listMessages(activeSessionId)
-        .then(setMessages)
-        .catch(() => setMessages([]));
-      const nextKb = activeSession?.kb_id ?? activeProject?.kb_id ?? null;
-      setSelectedKbId(nextKb);
-      selectedKbIdRef.current = nextKb;
-    } else {
+    if (!activeSessionId) {
       setMessages([]);
-      const nextKb = activeProject?.kb_id ?? null;
-      setSelectedKbId(nextKb);
-      selectedKbIdRef.current = nextKb;
+      return;
     }
+    if (skipFetchSessionIdRef.current === activeSessionId) {
+      skipFetchSessionIdRef.current = null;
+      return;
+    }
+
+    let cancelled = false;
+    listMessages(activeSessionId)
+      .then((list) => {
+        if (cancelled || streamingSessionIdRef.current === activeSessionId) return;
+        setMessages(list);
+      })
+      .catch(() => {
+        if (cancelled || streamingSessionIdRef.current === activeSessionId) return;
+        setMessages([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSessionId]);
+
+  // 单独同步当前会话或所属项目绑定的知识库，不触发重拉消息
+  useEffect(() => {
+    const nextKb = activeSessionId
+      ? (activeSession?.kb_id ?? activeProject?.kb_id ?? null)
+      : (activeProject?.kb_id ?? null);
+    setSelectedKbId(nextKb);
+    selectedKbIdRef.current = nextKb;
   }, [activeSessionId, activeSession?.kb_id, activeProject?.kb_id]);
 
   useEffect(() => {
@@ -356,8 +377,11 @@ export function ChatPage({
           activeProject?.id ?? null,
         );
         sessionId = created.id;
+        skipFetchSessionIdRef.current = created.id;
         onSessionCreated(created);
       }
+
+      streamingSessionIdRef.current = sessionId;
 
       const now = new Date().toISOString();
       const tempUserId = `temp-u-${Date.now()}`;
@@ -494,6 +518,9 @@ export function ChatPage({
           );
         }
       } finally {
+        if (streamingSessionIdRef.current === sessionId) {
+          streamingSessionIdRef.current = null;
+        }
         abortRef.current = null;
         setStreaming(false);
       }
