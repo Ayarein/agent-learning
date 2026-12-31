@@ -148,6 +148,23 @@ async def upload_document(
     return updated or kb_repo.get_document(doc_id)  # type: ignore[return-value]
 
 
+@router.get("/kbs/{kb_id}/documents/{doc_id}/content")
+async def get_document_content(kb_id: str, doc_id: str) -> dict[str, Any]:
+    """读取知识库中已上传文档的解析全文，供引用抽屉查看完整文档。"""
+    doc = kb_repo.get_document(doc_id)
+    if doc is None or doc["kb_id"] != kb_id:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    file_path = Path(doc["file_path"])
+    if not file_path.is_file():
+        raise HTTPException(status_code=404, detail="本地源文件不存在")
+    text = await asyncio.to_thread(rag_engine._parse_file, str(file_path))
+    return {
+        "id": doc["id"],
+        "filename": doc["filename"],
+        "content": text,
+    }
+
+
 @router.delete("/kbs/{kb_id}/documents/{doc_id}")
 async def delete_document(kb_id: str, doc_id: str) -> dict[str, bool]:
     doc = kb_repo.get_document(doc_id)

@@ -36,6 +36,9 @@ async def health() -> dict:
         "model_mode": model_mode,
         "active_chat_model": active_chat_model,
         "active_embedding_model": cfg["embedding_model"],
+        "local_chat_model": cfg["chat_model"],
+        "cloud_model": cfg["cloud_model"],
+        "cloud_base_url": cfg["cloud_base_url"],
         "models": models,
         "ollama_error": ollama_error,
     }

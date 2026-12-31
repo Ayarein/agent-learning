@@ -1,11 +1,14 @@
 """L2 应用服务层：智能会议转写解析、SSE 流式纪要生成与归档管理接口。"""
 
 import asyncio
+import io
 import json
+import re
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
 from src.core.meeting import (
@@ -34,6 +37,54 @@ class MeetingUpdateRequest(BaseModel):
     title: str | None = None
     participants: str | None = None
     summary_md: str | None = None
+
+
+class DocxExportRequest(BaseModel):
+    title: str = "文档成果"
+    content: str = ""
+
+
+def _build_docx_bytes(title: str, content: str) -> bytes:
+    """将 Markdown 文本转换为简洁可读的 Word (.docx) 字节流。"""
+    import docx
+    from docx.shared import Pt
+
+    doc = docx.Document()
+    clean_title = (title or "文档成果").strip()
+    doc.add_heading(clean_title, level=0)
+
+    for raw_line in (content or "").splitlines():
+        line = raw_line.rstrip()
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.startswith("### "):
+            doc.add_heading(stripped[4:].strip(), level=3)
+        elif stripped.startswith("## "):
+            doc.add_heading(stripped[3:].strip(), level=2)
+        elif stripped.startswith("# "):
+            doc.add_heading(stripped[2:].strip(), level=1)
+        elif re.match(r"^[-*+]\s+", stripped):
+            text = re.sub(r"^[-*+]\s+", "", stripped)
+            text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+            p = doc.add_paragraph(text, style="List Bullet")
+            for run in p.runs:
+                run.font.size = Pt(10.5)
+        elif re.match(r"^\d+\.\s+", stripped):
+            text = re.sub(r"^\d+\.\s+", "", stripped)
+            text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
+            p = doc.add_paragraph(text, style="List Number")
+            for run in p.runs:
+                run.font.size = Pt(10.5)
+        else:
+            text = re.sub(r"\*\*(.+?)\*\*", r"\1", stripped)
+            p = doc.add_paragraph(text)
+            for run in p.runs:
+                run.font.size = Pt(10.5)
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
 
 
 def _sse(payload: dict[str, Any]) -> str:
@@ -172,3 +223,21 @@ async def delete_meeting_detail(meeting_id: str) -> dict[str, bool]:
     if not deleted:
         raise HTTPException(status_code=404, detail="会议记录不存在")
     return {"deleted": True}
+
+
+@router.post("/export-docx")
+async def export_docx(body: DocxExportRequest) -> Response:
+    """导出 Markdown 成果为 Word (.docx) 文件。"""
+    if not body.content.strip():
+        raise HTTPException(status_code=400, detail="导出内容不能为空")
+
+    docx_bytes = await asyncio.to_thread(_build_docx_bytes, body.title, body.content)
+    safe_name = re.sub(r'[\\/:*?"<>|]+', "_", (body.title or "文档成果").strip()) or "文档成果"
+    encoded_name = quote(f"{safe_name}.docx")
+    return Response(
+        content=docx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={
+            "Content-Disposition": f"attachment; filename=\"export.docx\"; filename*=UTF-8''{encoded_name}"
+        },
+    )

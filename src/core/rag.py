@@ -206,6 +206,8 @@ class RAGEngine:
                             "content": doc,
                             "source": metadata.get("source", "未知来源"),
                             "score": score,
+                            "chunk_index": metadata.get("chunk_index"),
+                            "doc_id": metadata.get("doc_id"),
                         }
                     )
             return docs
@@ -251,19 +253,26 @@ class RAGEngine:
         history: list[dict[str, Any]] | None = None,
         top_k: int | None = None,
         min_score: float | None = None,
+        selected_sources: list[dict[str, Any]] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """异步流式 RAG：先发 sources 事件，再逐块发 token 事件。"""
-        docs = await asyncio.to_thread(self.retrieve, query, kb_id, top_k, min_score)
+        if selected_sources is not None:
+            docs = selected_sources
+        else:
+            docs = await asyncio.to_thread(self.retrieve, query, kb_id, top_k, min_score)
+
         if not docs:
             yield {
                 "type": "token",
-                "content": "当前知识库中没有找到与该问题足够相关的资料，无法回答。",
+                "content": "当前知识库中没有找到与该问题足够相关的资料（或未选择发送任何片段），无法回答。",
             }
             return
 
         yield {"type": "sources", "sources": docs}
 
-        context = "\n\n".join([f"【来自: {d['source']}】\n{d['content']}" for d in docs])
+        context = "\n\n".join(
+            [f"[{idx}] 来源：{d.get('source', '未知来源')}\n{d.get('content', '')}" for idx, d in enumerate(docs, start=1)]
+        )
 
         history_block = ""
         if history:
@@ -275,7 +284,10 @@ class RAGEngine:
             ]
             history_block = "最近对话记录:\n" + "\n".join(lines) + "\n\n"
 
-        prompt = f"""请严格基于以下参考资料回答用户问题。如果资料中没有相关信息，请明确说明“资料中未提及”，不要编造。
+        prompt = f"""请严格基于以下编号参考资料回答用户问题。
+要求：
+1. 在引用某条资料的结论后，用方括号标注对应编号，例如 [1] 或 [1][2]。
+2. 如果资料中没有相关信息，请明确说明“资料中未提及”，不要编造。
 
 参考资料:
 {context}

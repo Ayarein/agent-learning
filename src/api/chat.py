@@ -1,6 +1,7 @@
 """L2 应用服务层：会话管理与 SSE 流式对话编排。"""
 
 import json
+import time
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
@@ -10,6 +11,7 @@ from pydantic import BaseModel
 from src.core.agent import stream_agent_events
 from src.core.rag import rag_engine
 from src.storage import kb_repo, session_repo
+from src.storage.settings_repo import get_settings
 
 router = APIRouter(prefix="/api", tags=["chat"])
 
@@ -29,6 +31,7 @@ class ChatRequest(BaseModel):
     session_id: str
     question: str
     kb_id: str | None = None
+    selected_sources: list[dict[str, Any]] | None = None
 
 
 def _sse(payload: dict[str, Any]) -> str:
@@ -111,6 +114,12 @@ async def chat(body: ChatRequest):
     history = [{"role": m["role"], "content": m["content"]} for m in recent]
 
     async def event_stream():
+        t0 = time.perf_counter()
+        cfg = get_settings()
+        model_mode = cfg.get("model_mode", "local")
+        active_model = cfg.get("cloud_model", "") if model_mode == "cloud" else cfg.get("chat_model", "")
+        endpoint = cfg.get("cloud_base_url", "") if model_mode == "cloud" else cfg.get("ollama_base_url", "")
+
         tokens: list[str] = []
         tool_calls: list[dict[str, Any]] = []
         sources: list[dict[str, Any]] = []
@@ -121,6 +130,7 @@ async def chat(body: ChatRequest):
                     question,
                     effective_kb_id,
                     history=history[:-1],
+                    selected_sources=body.selected_sources,
                 )
             else:
                 stream = stream_agent_events(history)
@@ -162,7 +172,20 @@ async def chat(body: ChatRequest):
                 sources=sources or None,
                 tool_calls=tool_calls or None,
             )
-            yield _sse({"type": "done", "message_id": saved["id"]})
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            yield _sse(
+                {
+                    "type": "done",
+                    "message_id": saved["id"],
+                    "meta": {
+                        "model": active_model,
+                        "model_mode": model_mode,
+                        "endpoint": endpoint,
+                        "elapsed_ms": elapsed_ms,
+                        "mode": "rag" if effective_kb_id else "agent",
+                    },
+                }
+            )
         except Exception as e:
             yield _sse({"type": "error", "message": str(e)})
 
