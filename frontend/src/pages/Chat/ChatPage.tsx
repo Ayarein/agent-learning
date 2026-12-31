@@ -1,172 +1,256 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { DragEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
+  ArrowUp,
   BookOpen,
   Check,
+  Cloud,
   Copy,
-  MessageSquarePlus,
-  Pencil,
-  Pin,
+  Cpu,
+  FilePlus2,
+  FileText,
+  FolderOpen,
+  Loader2,
+  Mic,
+  PenTool,
+  Plus,
   RotateCcw,
-  Search,
-  SendHorizontal,
-  Sparkles,
   Square,
-  Trash2,
+  StickyNote,
+  X,
 } from "lucide-react";
 import {
   createSession,
-  deleteSession,
   listMessages,
-  listSessions,
   streamChat,
   updateSession,
   type ChatMessage,
   type Session,
+  type SourceReference,
   type ToolCallRecord,
 } from "../../api/chat";
-import { listKbs, type KnowledgeBase } from "../../api/kb";
+import type { HealthStatus } from "../../api/health";
+import {
+  createKb,
+  listKbs,
+  retrieveDocuments,
+  uploadDocument,
+  type KnowledgeBase,
+} from "../../api/kb";
+import { TianxiLogo } from "../../components/TianxiLogo";
+import { CitationDrawer } from "./CitationDrawer";
+import { DeveloperRunLog } from "./DeveloperRunLog";
 import { MarkdownContent } from "./MarkdownContent";
-import { SourceCards } from "./SourceCards";
-import { ToolCallCard } from "./ToolCallCard";
+import { OutboundPreviewModal } from "./OutboundPreviewModal";
 
-const QUICK_PROMPTS = [
-  "帮我查一下 D 盘剩余空间",
-  "帮我写一封明天事假的请假邮件",
-  "帮我拟一份周五下午的项目例会通知",
+const RAG_STARTER_PROMPTS = [
+  "帮我总结这份资料的核心要点",
+  "提取里面的关键时间节点与要求",
+  "整理出需要跟进的待办事项清单",
+  "文档里有哪些必须注意的限制或规定？",
 ];
 
+const ACCEPT_DOC_EXT = ".pdf,.docx,.doc,.txt,.md,.xlsx";
+
+export type QuickActionType = "creation" | "meeting" | "device" | "tools" | "kb";
+
 interface ChatPageProps {
-  initialSessionId?: string | null;
-  onConsumedInitialSession?: () => void;
+  activeSessionId: string | null;
+  activeSession: Session | null;
+  health: HealthStatus | null;
+  prefillPrompt?: string | null;
+  onConsumedPrefillPrompt?: () => void;
+  onSessionCreated: (session: Session) => void;
+  onSessionsChanged: () => Promise<void>;
+  onQuickAction: (action: QuickActionType) => void;
 }
 
 export function ChatPage({
-  initialSessionId,
-  onConsumedInitialSession,
-}: ChatPageProps = {}) {
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(initialSessionId ?? null);
+  activeSessionId,
+  activeSession,
+  health,
+  prefillPrompt,
+  onConsumedPrefillPrompt,
+  onSessionCreated,
+  onSessionsChanged,
+  onQuickAction,
+}: ChatPageProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
   const [selectedKbId, setSelectedKbId] = useState<string | null>(null);
-  const [keyword, setKeyword] = useState("");
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingTitle, setEditingTitle] = useState("");
+
+  // 文档拖拽/上传状态
+  const [dragging, setDragging] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [bannerToast, setBannerToast] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  // 右侧引用原文抽屉
+  const [drawerState, setDrawerState] = useState<{
+    open: boolean;
+    sources: SourceReference[];
+    activeIndex: number;
+  }>({ open: false, sources: [], activeIndex: 0 });
+
+  // 云端外发前隐私确认弹窗
+  const [outboundPreview, setOutboundPreview] = useState<{
+    open: boolean;
+    question: string;
+    candidates: SourceReference[];
+  }>({ open: false, question: "", candidates: [] });
+  const [preparingCloudPreview, setPreparingCloudPreview] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const loadSessions = useCallback(async (search?: string) => {
+  const isCloudMode = health?.model_mode === "cloud";
+
+  const showToast = useCallback((type: "success" | "error", text: string) => {
+    setBannerToast({ type, text });
+    setTimeout(() => {
+      setBannerToast((curr) => (curr?.text === text ? null : curr));
+    }, 4000);
+  }, []);
+
+  const refreshKbs = useCallback(async () => {
     try {
-      const list = await listSessions(search);
-      setSessions(list);
+      const list = await listKbs();
+      setKbs(list);
       return list;
     } catch {
       return [];
     }
   }, []);
 
-  const loadMessages = useCallback(async (sessionId: string) => {
-    try {
-      const list = await listMessages(sessionId);
-      setMessages(list);
-    } catch {
-      setMessages([]);
+  useEffect(() => {
+    refreshKbs();
+  }, [refreshKbs]);
+
+  useEffect(() => {
+    if (prefillPrompt) {
+      setInput(prefillPrompt);
+      onConsumedPrefillPrompt?.();
+      setTimeout(() => textareaRef.current?.focus(), 40);
     }
-  }, []);
+  }, [prefillPrompt, onConsumedPrefillPrompt]);
 
+  // 切换会话时加载消息与同步绑定的知识库
   useEffect(() => {
-    loadSessions().then(() => {
-      if (initialSessionId) {
-        setActiveId(initialSessionId);
-        onConsumedInitialSession?.();
-      }
-    });
-  }, [loadSessions, initialSessionId, onConsumedInitialSession]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      loadSessions(keyword);
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [keyword, loadSessions]);
-
-  useEffect(() => {
-    listKbs()
-      .then(setKbs)
-      .catch(() => setKbs([]));
-  }, []);
-
-  const activeSessionKbId =
-    sessions.find((s) => s.id === activeId)?.kb_id ?? null;
-
-  useEffect(() => {
-    if (activeId) {
-      loadMessages(activeId);
+    setDrawerState({ open: false, sources: [], activeIndex: 0 });
+    if (activeSessionId) {
+      listMessages(activeSessionId)
+        .then(setMessages)
+        .catch(() => setMessages([]));
+      setSelectedKbId(activeSession?.kb_id ?? null);
     } else {
       setMessages([]);
+      setSelectedKbId(null);
     }
-  }, [activeId, loadMessages]);
-
-  useEffect(() => {
-    if (activeId) {
-      setSelectedKbId(activeSessionKbId);
-    }
-  }, [activeId, activeSessionKbId]);
+  }, [activeSessionId, activeSession?.kb_id]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  const handleNewSession = async () => {
-    if (streaming) return;
-    const s = await createSession("新对话", selectedKbId);
-    setSessions((prev) => [s, ...prev]);
-    setActiveId(s.id);
-    setMessages([]);
-  };
+  const currentKb = kbs.find((k) => k.id === selectedKbId) ?? null;
 
   const handleSelectKb = async (nextKbId: string | null) => {
     setSelectedKbId(nextKbId);
-    if (activeId) {
+    if (activeSessionId) {
       try {
-        await updateSession(activeId, { kb_id: nextKbId });
-        setSessions((prev) =>
-          prev.map((s) => (s.id === activeId ? { ...s, kb_id: nextKbId } : s)),
-        );
+        await updateSession(activeSessionId, { kb_id: nextKbId });
+        await onSessionsChanged();
       } catch {
         // ignore
       }
     }
   };
 
-  const handlePin = async (s: Session) => {
-    await updateSession(s.id, { pinned: !s.pinned });
-    await loadSessions(keyword);
+  /** 零弹窗自动归档上传文档：已有绑定资料库则存入当前库，否则按首个文件名建库并绑定 */
+  const handleUploadFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0 || uploading || streaming) return;
+
+    setUploading(true);
+    try {
+      let targetKbId = selectedKbId;
+      let targetKbName = currentKb?.name ?? "";
+
+      if (!targetKbId) {
+        const firstStem =
+          files[0].name.replace(/\.[^.]+$/, "").trim() || "对话导入资料";
+        const created = await createKb(
+          firstStem.slice(0, 32),
+          "由对话输入框快捷导入",
+        );
+        targetKbId = created.id;
+        targetKbName = created.name;
+        setSelectedKbId(targetKbId);
+        if (activeSessionId) {
+          await updateSession(activeSessionId, { kb_id: targetKbId });
+          await onSessionsChanged();
+        }
+      }
+
+      let successCount = 0;
+      const failedNames: string[] = [];
+      for (const file of files) {
+        try {
+          const doc = await uploadDocument(targetKbId, file);
+          if (doc.status === "completed") {
+            successCount += 1;
+          } else {
+            failedNames.push(`${file.name}（${doc.error_msg || "解析失败"}）`);
+          }
+        } catch (err) {
+          failedNames.push(`${file.name}（${(err as Error).message}）`);
+        }
+      }
+
+      await refreshKbs();
+
+      if (successCount > 0 && failedNames.length === 0) {
+        showToast(
+          "success",
+          `已在本机索引 ${successCount} 份文档至「${targetKbName}」，可直接提问`,
+        );
+      } else if (successCount > 0) {
+        showToast(
+          "error",
+          `成功 ${successCount} 份，失败：${failedNames.join("、")}`,
+        );
+      } else {
+        showToast("error", `导入失败：${failedNames.join("、")}`);
+      }
+    } catch (err) {
+      showToast("error", `文档导入失败：${(err as Error).message}`);
+    } finally {
+      setUploading(false);
+    }
   };
 
-  const handleStartRename = (s: Session) => {
-    setEditingId(s.id);
-    setEditingTitle(s.title);
+  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (!dragging) setDragging(true);
   };
 
-  const handleCommitRename = async (id: string) => {
-    const trimmed = editingTitle.trim();
-    setEditingId(null);
-    if (!trimmed) return;
-    await updateSession(id, { title: trimmed });
-    await loadSessions(keyword);
+  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (e.currentTarget.contains(e.relatedTarget as Node)) return;
+    setDragging(false);
   };
 
-  const handleDelete = async (id: string) => {
-    if (streaming) return;
-    await deleteSession(id);
-    const next = await loadSessions(keyword);
-    if (activeId === id) {
-      setActiveId(next[0]?.id ?? null);
+  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    if (e.dataTransfer.files?.length) {
+      void handleUploadFiles(e.dataTransfer.files);
     }
   };
 
@@ -182,19 +266,23 @@ export function ChatPage({
       setCopiedMsgId(msg.id);
       setTimeout(() => setCopiedMsgId(null), 1600);
     } catch {
-      // 忽略剪贴板异常
+      // ignore
     }
   };
 
-  const sendQuestion = async (rawQuestion: string) => {
-    const question = rawQuestion.trim();
-    if (!question || streaming) return;
-
-    let sessionId = activeId;
+  /** 真正执行 SSE 流式对话请求 */
+  const executeSend = async (
+    question: string,
+    approvedSources?: SourceReference[],
+  ) => {
+    let sessionId = activeSessionId;
     if (!sessionId) {
-      const created = await createSession("新对话", selectedKbId);
+      const created = await createSession(
+        question.slice(0, 20) || "新对话",
+        selectedKbId,
+      );
       sessionId = created.id;
-      setActiveId(sessionId);
+      onSessionCreated(created);
     }
 
     const now = new Date().toISOString();
@@ -203,7 +291,13 @@ export function ChatPage({
 
     setMessages((prev) => [
       ...prev,
-      { id: tempUserId, session_id: sessionId!, role: "user", content: question, created_at: now },
+      {
+        id: tempUserId,
+        session_id: sessionId!,
+        role: "user",
+        content: question,
+        created_at: now,
+      },
       {
         id: tempAsstId,
         session_id: sessionId!,
@@ -221,7 +315,12 @@ export function ChatPage({
 
     try {
       await streamChat(
-        { session_id: sessionId, question, kb_id: selectedKbId },
+        {
+          session_id: sessionId,
+          question,
+          kb_id: selectedKbId,
+          ...(approvedSources ? { selected_sources: approvedSources } : {}),
+        },
         (event) => {
           setMessages((prev) =>
             prev.map((m) => {
@@ -235,25 +334,44 @@ export function ChatPage({
               if (event.type === "tool_start") {
                 const calls: ToolCallRecord[] = [
                   ...(m.tool_calls ?? []),
-                  { tool: event.tool, input: event.input, output: "", status: "running" },
+                  {
+                    tool: event.tool,
+                    input: event.input,
+                    output: "",
+                    status: "running",
+                  },
                 ];
                 return { ...m, tool_calls: calls };
               }
               if (event.type === "tool_end") {
                 const calls = [...(m.tool_calls ?? [])];
                 for (let i = calls.length - 1; i >= 0; i--) {
-                  if (calls[i].tool === event.tool && calls[i].status === "running") {
-                    calls[i] = { ...calls[i], output: event.output, status: "done" };
+                  if (
+                    calls[i].tool === event.tool &&
+                    calls[i].status === "running"
+                  ) {
+                    calls[i] = {
+                      ...calls[i],
+                      output: event.output,
+                      status: "done",
+                    };
                     break;
                   }
                 }
                 return { ...m, tool_calls: calls };
               }
               if (event.type === "error") {
-                return { ...m, content: m.content + `\n\n> ⚠️ ${event.message}` };
+                return {
+                  ...m,
+                  content: m.content + `\n\n> ⚠️ ${event.message}`,
+                };
               }
               if (event.type === "done") {
-                return { ...m, id: event.message_id };
+                return {
+                  ...m,
+                  id: event.message_id,
+                  meta: event.meta,
+                };
               }
               return m;
             }),
@@ -261,13 +379,17 @@ export function ChatPage({
         },
         controller.signal,
       );
-      await loadSessions(keyword);
+      await onSessionsChanged();
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
         setMessages((prev) =>
           prev.map((m) =>
             m.id === tempAsstId
-              ? { ...m, content: m.content + `\n\n> ⚠️ 请求失败：${(err as Error).message}` }
+              ? {
+                  ...m,
+                  content:
+                    m.content + `\n\n> ⚠️ 请求失败：${(err as Error).message}`,
+                }
               : m,
           ),
         );
@@ -278,201 +400,381 @@ export function ChatPage({
     }
   };
 
+  /** 发送入口：云端 + 挂载知识库时，先本地检索并弹出「确认本次发送范围」 */
+  const sendQuestion = async (rawQuestion: string) => {
+    const question = rawQuestion.trim();
+    if (!question || streaming || preparingCloudPreview) return;
+
+    if (isCloudMode && selectedKbId) {
+      setPreparingCloudPreview(true);
+      try {
+        const candidates = await retrieveDocuments(selectedKbId, question);
+        if (candidates.length > 0) {
+          setOutboundPreview({
+            open: true,
+            question,
+            candidates,
+          });
+          setPreparingCloudPreview(false);
+          return;
+        }
+      } catch {
+        // 检索预览失败则降级正常发送
+      } finally {
+        setPreparingCloudPreview(false);
+      }
+    }
+
+    await executeSend(question);
+  };
+
   const handleRegenerate = () => {
     const lastUser = [...messages].reverse().find((m) => m.role === "user");
     if (lastUser) {
-      sendQuestion(lastUser.content);
+      void sendQuestion(lastUser.content);
     }
   };
 
+  const openCitation = (sources: SourceReference[], index: number) => {
+    setDrawerState({ open: true, sources, activeIndex: index });
+  };
+
+  const isEmptyState = messages.length === 0;
+
+  /** 一体化大圆角输入框卡片（空态居中、对话态吸底共用） */
+  const renderInputCard = () => (
+    <div className="w-full">
+      {/* 云端发送提示条 */}
+      {isCloudMode && (
+        <div className="mb-2 flex items-center gap-1.5 px-1 text-[11.5px] text-text-muted">
+          <Cloud className="h-3.5 w-3.5 text-[#d97706]" />
+          <span>
+            当前将发往云端 ·{" "}
+            <span className="font-medium text-text-secondary">
+              {health?.cloud_model || "未配置"}
+            </span>
+            {selectedKbId
+              ? "（提问前可逐段确认外发片段）"
+              : "（可在左上角切回本机推理）"}
+          </span>
+        </div>
+      )}
+
+      <div className="rounded-2xl border border-border bg-canvas shadow-[0_4px_24px_rgba(15,23,42,0.06)] transition-all focus-within:border-accent/50 focus-within:shadow-[0_6px_28px_rgba(37,99,235,0.1)]">
+        <div className="px-4 pt-3.5 pb-2">
+          <textarea
+            ref={textareaRef}
+            rows={isEmptyState ? 2 : 1}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void sendQuestion(input);
+              }
+            }}
+            placeholder={
+              currentKb
+                ? `针对「${currentKb.name}」提问，或继续拖入文档...`
+                : "输入问题，或拖入文档（PDF / Word / TXT / MD / Excel）"
+            }
+            className="max-h-40 w-full resize-none bg-transparent text-[14.5px] leading-6 text-text-primary outline-none placeholder:text-text-muted"
+          />
+        </div>
+
+        {/* 输入框底部工具栏 */}
+        <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* + 上传文档按钮 */}
+            <button
+              type="button"
+              disabled={uploading || streaming}
+              onClick={() => fileInputRef.current?.click()}
+              title="上传文档并自动建本机索引"
+              className="flex h-8 w-8 items-center justify-center rounded-xl border border-border/80 bg-sidebar text-text-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent disabled:opacity-50"
+            >
+              {uploading ? (
+                <Loader2 className="h-4 w-4 animate-spin text-accent" />
+              ) : (
+                <Plus className="h-4 w-4" />
+              )}
+            </button>
+
+            {/* 资料库挂载胶囊 */}
+            <div
+              className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs transition-colors ${
+                selectedKbId
+                  ? "border-accent/40 bg-accent-soft text-accent"
+                  : "border-border/80 bg-sidebar text-text-secondary hover:bg-surface"
+              }`}
+            >
+              <FolderOpen className="h-3.5 w-3.5 shrink-0" />
+              <select
+                value={selectedKbId ?? ""}
+                disabled={streaming}
+                onChange={(e) => handleSelectKb(e.target.value || null)}
+                className="max-w-[175px] cursor-pointer truncate bg-transparent font-medium outline-none disabled:cursor-not-allowed"
+              >
+                <option value="">选资料库（通用对话）</option>
+                {kbs.map((kb) => (
+                  <option key={kb.id} value={kb.id}>
+                    {kb.name}（{kb.doc_count} 份）
+                  </option>
+                ))}
+              </select>
+              {selectedKbId && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectKb(null)}
+                  title="取消挂载资料库"
+                  className="rounded p-0.5 hover:bg-accent/15"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 右下角发送 / 停止按钮 */}
+          {streaming ? (
+            <button
+              type="button"
+              onClick={handleStop}
+              title="停止生成"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#fef2f2] text-[#dc2626] transition-colors hover:bg-[#fee2e2]"
+            >
+              <Square className="h-3.5 w-3.5 fill-current" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void sendQuestion(input)}
+              disabled={!input.trim() || preparingCloudPreview}
+              title="发送（Enter）"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-white transition-colors hover:bg-accent-hover disabled:bg-border disabled:text-text-muted"
+            >
+              {preparingCloudPreview ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <ArrowUp className="h-4 w-4" />
+              )}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
   return (
-    <div className="flex h-full w-full overflow-hidden">
-      {/* 左侧会话列表栏 */}
-      <aside className="flex w-[240px] shrink-0 flex-col border-r border-border bg-sidebar">
-        <div className="space-y-2.5 p-3">
+    <div
+      className="relative flex h-full w-full overflow-hidden bg-canvas"
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      {/* 隐藏文件选择器 */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept={ACCEPT_DOC_EXT}
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) {
+            void handleUploadFiles(e.target.files);
+          }
+          e.target.value = "";
+        }}
+      />
+
+      {/* 顶部浮动索引通知 Toast */}
+      {bannerToast && (
+        <div
+          className={`absolute left-1/2 top-3 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-1.5 text-xs font-medium shadow-lg ${
+            bannerToast.type === "success"
+              ? "bg-[#111827] text-white"
+              : "bg-[#dc2626] text-white"
+          }`}
+        >
+          <span>{bannerToast.text}</span>
           <button
             type="button"
-            onClick={handleNewSession}
-            disabled={streaming}
-            className="flex w-full items-center justify-center gap-2 rounded-full bg-accent-soft px-4 py-2.5 text-sm font-medium text-accent transition-colors hover:bg-accent/15 disabled:opacity-50"
+            onClick={() => setBannerToast(null)}
+            className="opacity-75 hover:opacity-100"
           >
-            <MessageSquarePlus className="h-4 w-4" />
-            <span>新建对话</span>
+            <X className="h-3.5 w-3.5" />
           </button>
+        </div>
+      )}
 
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" />
-            <input
-              type="text"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              placeholder="搜索历史会话..."
-              className="w-full rounded-full border border-border bg-canvas py-1.5 pl-8 pr-3 text-xs text-text-primary outline-none transition-colors focus:border-accent"
-            />
+      {/* 拖拽上传覆盖层 */}
+      {dragging && (
+        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center rounded-3xl border-2 border-dashed border-accent bg-accent-soft/85 backdrop-blur-[2px]">
+          <FilePlus2 className="mb-3 h-10 w-10 text-accent" />
+          <div className="text-base font-semibold text-accent">
+            松开即可导入文档并建立本机索引
+          </div>
+          <div className="mt-1 text-xs text-text-secondary">
+            支持 PDF、Word、TXT、Markdown、Excel
           </div>
         </div>
+      )}
 
-        <div className="flex-1 space-y-1 overflow-y-auto px-2 pb-3">
-          {sessions.length === 0 && (
-            <div className="px-3 py-8 text-center text-xs text-text-muted">暂无历史会话</div>
-          )}
-          {sessions.map((s) => {
-            const selected = s.id === activeId;
-            return (
-              <div
-                key={s.id}
-                onClick={() => !streaming && setActiveId(s.id)}
-                className={`group flex cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-sm transition-colors ${
-                  selected
-                    ? "bg-accent-soft text-accent font-medium"
-                    : "text-text-secondary hover:bg-surface-hover"
-                }`}
-              >
-                <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                  {s.pinned && <Pin className="h-3 w-3 shrink-0 text-accent" />}
-                  {editingId === s.id ? (
-                    <input
-                      autoFocus
-                      value={editingTitle}
-                      onChange={(e) => setEditingTitle(e.target.value)}
-                      onBlur={() => handleCommitRename(s.id)}
-                      onKeyDown={(e) => e.key === "Enter" && handleCommitRename(s.id)}
-                      onClick={(e) => e.stopPropagation()}
-                      className="w-full rounded border border-accent bg-canvas px-1.5 py-0.5 text-xs text-text-primary outline-none"
-                    />
-                  ) : (
-                    <span className="truncate">{s.title}</span>
-                  )}
-                </div>
+      {/* 中间对话主栏 */}
+      <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {isEmptyState ? (
+          /* 新对话居中工作台首页（视频 00:12 & 00:46 同款） */
+          <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-10">
+            <div className="flex w-full max-w-[680px] flex-col items-center">
+              <TianxiLogo size={currentKb ? "md" : "lg"} className="mb-4" />
+              <h1 className="text-[26px] font-semibold tracking-tight text-text-primary">
+                {currentKb ? "想了解资料里的什么？" : "你好，我是天禧"}
+              </h1>
+              <p className="mt-1.5 text-xs text-text-muted">
+                {currentKb
+                  ? `当前挂载资料库：${currentKb.name}（${currentKb.doc_count} 份文档，支持引用原文定位）`
+                  : "本地隐私优先的桌面 AI 办公助手 · 支持端云一键切换"}
+              </p>
 
-                {editingId !== s.id && (
-                  <div
-                    className="ml-1 hidden shrink-0 items-center gap-0.5 group-hover:flex"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handlePin(s)}
-                      title={s.pinned ? "取消置顶" : "置顶"}
-                      className="rounded p-1 text-text-muted hover:bg-canvas hover:text-accent"
-                    >
-                      <Pin className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleStartRename(s)}
-                      title="重命名"
-                      className="rounded p-1 text-text-muted hover:bg-canvas hover:text-text-primary"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(s.id)}
-                      title="删除"
-                      className="rounded p-1 text-text-muted hover:bg-canvas hover:text-[#d93025]"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </aside>
+              {/* 居中大输入框 */}
+              <div className="mt-7 w-full">{renderInputCard()}</div>
 
-      {/* 右侧主对话区 */}
-      <section className="flex flex-1 flex-col overflow-hidden bg-canvas">
-        <div className="flex-1 overflow-y-auto px-6 py-6">
-          <div className="mx-auto max-w-3xl">
-            {messages.length === 0 ? (
-              <div className="flex min-h-[56vh] flex-col items-center justify-center text-center">
-                <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-soft text-accent">
-                  <Sparkles className="h-6 w-6" />
-                </div>
-                <h2 className="text-2xl font-semibold text-text-primary">
-                  你好，我是天禧本地智助
-                </h2>
-                <p className="mt-2 text-sm text-text-muted">
-                  运行在你本地电脑上的私密 AI 助手，随时为你查磁盘、写邮件或解答问题
-                </p>
-
-                <div className="mt-6 flex flex-wrap justify-center gap-2.5">
-                  {QUICK_PROMPTS.map((prompt) => (
+              {/* 快捷功能胶囊（零假按钮，全接真实能力） */}
+              {currentKb ? (
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {RAG_STARTER_PROMPTS.map((q) => (
                     <button
-                      key={prompt}
+                      key={q}
                       type="button"
-                      onClick={() => sendQuestion(prompt)}
-                      className="rounded-full border border-border bg-surface px-4 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
+                      onClick={() => void sendQuestion(q)}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3.5 py-1.5 text-xs font-medium text-text-secondary shadow-xs transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
                     >
-                      {prompt}
+                      <BookOpen className="h-3.5 w-3.5 text-accent" />
+                      <span>{q}</span>
                     </button>
                   ))}
                 </div>
-              </div>
-            ) : (
-              <div className="space-y-6 pb-4">
+              ) : (
+                <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3.5 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-[#2563eb]" />
+                    <span>读文档</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onQuickAction("creation")}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3.5 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
+                  >
+                    <PenTool className="h-3.5 w-3.5 text-[#7c3aed]" />
+                    <span>写草稿</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onQuickAction("meeting")}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3.5 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
+                  >
+                    <Mic className="h-3.5 w-3.5 text-[#0891b2]" />
+                    <span>会议纪要</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onQuickAction("device")}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3.5 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
+                  >
+                    <Cpu className="h-3.5 w-3.5 text-[#16a34a]" />
+                    <span>硬件诊断</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onQuickAction("tools")}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3.5 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
+                  >
+                    <StickyNote className="h-3.5 w-3.5 text-[#d97706]" />
+                    <span>记便签</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          /* 进行中对话消息流 + 底部吸底输入框 */
+          <>
+            <div className="flex-1 overflow-y-auto px-6 py-6">
+              <div className="mx-auto max-w-[760px] space-y-6 pb-4">
                 {messages.map((msg, idx) => {
                   const isUser = msg.role === "user";
                   const isLastAssistant = !isUser && idx === messages.length - 1;
+                  const sources = msg.sources ?? [];
+
                   return (
                     <div
                       key={msg.id}
                       className={`flex gap-3 ${isUser ? "justify-end" : "justify-start"}`}
                     >
                       {!isUser && (
-                        <div className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent">
-                          <Sparkles className="h-4 w-4" />
+                        <div className="mt-1 shrink-0">
+                          <TianxiLogo size="xs" />
                         </div>
                       )}
 
                       <div className={isUser ? "max-w-[78%]" : "min-w-0 flex-1"}>
                         {isUser ? (
-                          <div className="rounded-3xl bg-surface px-4 py-2.5 text-[14.5px] leading-relaxed text-text-primary whitespace-pre-wrap">
+                          <div className="rounded-2xl bg-surface px-4 py-2.5 text-[14.5px] leading-relaxed text-text-primary whitespace-pre-wrap">
                             {msg.content}
                           </div>
                         ) : (
                           <div>
-                            {msg.tool_calls && msg.tool_calls.length > 0 && (
-                              <div className="mb-2">
-                                {msg.tool_calls.map((call, cIdx) => (
-                                  <ToolCallCard key={`${call.tool}-${cIdx}`} call={call} />
-                                ))}
-                              </div>
-                            )}
-
                             {msg.content ? (
-                              <MarkdownContent content={msg.content} />
+                              <MarkdownContent
+                                content={msg.content}
+                                citationCount={sources.length}
+                                onCiteClick={(cIdx) =>
+                                  openCitation(sources, cIdx)
+                                }
+                              />
                             ) : streaming && isLastAssistant ? (
-                              <div className="py-1 text-sm text-text-muted">正在思考...</div>
+                              <div className="flex items-center gap-2 py-1.5 text-sm text-text-muted">
+                                <Loader2 className="h-4 w-4 animate-spin text-accent" />
+                                <span>正在思考...</span>
+                              </div>
                             ) : null}
 
-                            {msg.sources && msg.sources.length > 0 && (
-                              <SourceCards sources={msg.sources} />
-                            )}
-
-                            {!streaming && msg.content && (
-                              <div className="mt-2 flex items-center gap-1">
+                            {/* 底部引用按钮 + 复制/重新生成 */}
+                            {(!streaming || !isLastAssistant) && msg.content && (
+                              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                                {sources.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openCitation(sources, 0)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-accent/30 bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-accent hover:text-white"
+                                  >
+                                    <BookOpen className="h-3.5 w-3.5" />
+                                    <span>原文 {sources.length}</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => handleCopy(msg)}
-                                  title="复制回复"
-                                  className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-text-muted transition-colors hover:bg-surface hover:text-text-primary"
+                                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-text-muted transition-colors hover:bg-surface hover:text-text-primary"
                                 >
                                   {copiedMsgId === msg.id ? (
-                                    <Check className="h-3.5 w-3.5 text-[#1e8e3e]" />
+                                    <Check className="h-3.5 w-3.5 text-[#16a34a]" />
                                   ) : (
                                     <Copy className="h-3.5 w-3.5" />
                                   )}
-                                  <span>{copiedMsgId === msg.id ? "已复制" : "复制"}</span>
+                                  <span>
+                                    {copiedMsgId === msg.id ? "已复制" : "复制"}
+                                  </span>
                                 </button>
                                 {isLastAssistant && (
                                   <button
                                     type="button"
                                     onClick={handleRegenerate}
-                                    title="重新生成"
-                                    className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-text-muted transition-colors hover:bg-surface hover:text-text-primary"
+                                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-text-muted transition-colors hover:bg-surface hover:text-text-primary"
                                   >
                                     <RotateCcw className="h-3.5 w-3.5" />
                                     <span>重新生成</span>
@@ -480,6 +782,13 @@ export function ChatPage({
                                 )}
                               </div>
                             )}
+
+                            {/* 开发者 · 运行记录折叠栏 */}
+                            <DeveloperRunLog
+                              toolCalls={msg.tool_calls}
+                              meta={msg.meta}
+                              sourceCount={sources.length}
+                            />
                           </div>
                         )}
                       </div>
@@ -488,82 +797,43 @@ export function ChatPage({
                 })}
                 <div ref={bottomRef} />
               </div>
-            )}
-          </div>
-        </div>
-
-        {/* 底部悬浮胶囊输入框 */}
-        <div className="shrink-0 bg-canvas px-6 pb-5 pt-2">
-          <div className="mx-auto max-w-3xl">
-            {/* 知识库模式切换胶囊 */}
-            <div className="mb-2 flex items-center gap-2 px-1">
-              <div
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs transition-colors ${
-                  selectedKbId
-                    ? "border-accent/40 bg-accent-soft text-accent"
-                    : "border-border bg-surface text-text-secondary"
-                }`}
-              >
-                <BookOpen className="h-3.5 w-3.5 shrink-0" />
-                <select
-                  value={selectedKbId ?? ""}
-                  disabled={streaming}
-                  onChange={(e) => handleSelectKb(e.target.value || null)}
-                  className="cursor-pointer bg-transparent font-medium outline-none disabled:cursor-not-allowed"
-                >
-                  <option value="">通用对话（Agent 模式）</option>
-                  {kbs.map((kb) => (
-                    <option key={kb.id} value={kb.id}>
-                      知识库：{kb.name}（{kb.doc_count} 篇）
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {selectedKbId && (
-                <span className="text-[11px] text-text-muted">
-                  当前仅基于选中知识库检索作答并附原文溯源
-                </span>
-              )}
             </div>
 
-            <div className="flex items-end gap-2 rounded-3xl border border-border bg-surface px-4 py-2.5 transition-colors focus-within:border-accent/50 focus-within:bg-canvas focus-within:shadow-sm">
-            <textarea
-              rows={1}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  sendQuestion(input);
-                }
-              }}
-              placeholder="问点什么...（Enter 发送，Shift+Enter 换行）"
-              className="max-h-36 flex-1 resize-none bg-transparent py-1.5 text-sm text-text-primary outline-none placeholder:text-text-muted"
-            />
-            {streaming ? (
-              <button
-                type="button"
-                onClick={handleStop}
-                title="停止生成"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#fce8e6] text-[#d93025] transition-colors hover:bg-[#f8d7d4]"
-              >
-                <Square className="h-4 w-4 fill-current" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => sendQuestion(input)}
-                disabled={!input.trim()}
-                title="发送"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-accent text-white transition-colors hover:bg-accent-hover disabled:bg-border disabled:text-text-muted"
-              >
-                <SendHorizontal className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-          </div>
-        </div>
+            <div className="shrink-0 bg-canvas px-6 pb-5 pt-2">
+              <div className="mx-auto max-w-[760px]">{renderInputCard()}</div>
+            </div>
+          </>
+        )}
       </section>
+
+      {/* 右侧滑出引用原文抽屉 */}
+      <CitationDrawer
+        open={drawerState.open}
+        kbId={selectedKbId}
+        sources={drawerState.sources}
+        activeIndex={drawerState.activeIndex}
+        onSelectIndex={(idx) =>
+          setDrawerState((prev) => ({ ...prev, activeIndex: idx }))
+        }
+        onClose={() => setDrawerState((prev) => ({ ...prev, open: false }))}
+      />
+
+      {/* 云端发送前隐私确认弹窗 */}
+      <OutboundPreviewModal
+        open={outboundPreview.open}
+        question={outboundPreview.question}
+        cloudModel={health?.cloud_model || health?.active_chat_model || "云端模型"}
+        cloudEndpoint={health?.cloud_base_url || ""}
+        candidates={outboundPreview.candidates}
+        onCancel={() =>
+          setOutboundPreview({ open: false, question: "", candidates: [] })
+        }
+        onConfirm={(approved) => {
+          const q = outboundPreview.question;
+          setOutboundPreview({ open: false, question: "", candidates: [] });
+          void executeSend(q, approved);
+        }}
+      />
     </div>
   );
 }
