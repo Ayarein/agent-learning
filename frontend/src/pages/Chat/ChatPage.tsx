@@ -1,6 +1,5 @@
-import { DragEvent, useCallback, useEffect, useRef, useState } from "react";
+import { DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowUp,
   BookOpen,
   Check,
   Cloud,
@@ -8,13 +7,12 @@ import {
   Cpu,
   FilePlus2,
   FileText,
+  Folder,
   FolderOpen,
-  Loader2,
+  Globe,
   Mic,
   PenTool,
-  Plus,
   RotateCcw,
-  Square,
   StickyNote,
   X,
 } from "lucide-react";
@@ -27,6 +25,7 @@ import {
   type Session,
   type SourceReference,
   type ToolCallRecord,
+  type WebAttachmentPayload,
 } from "../../api/chat";
 import type { HealthStatus } from "../../api/health";
 import {
@@ -36,11 +35,23 @@ import {
   uploadDocument,
   type KnowledgeBase,
 } from "../../api/kb";
+import type { Project } from "../../api/projects";
+import type { SwitchModelPayload } from "../../layout/DesktopShell";
 import { TianxiLogo } from "../../components/TianxiLogo";
+import {
+  PromptTray,
+  fromFile,
+  type PromptTrayHandle,
+  type TrayFile,
+  type TrayMessage,
+  type TrayMode,
+} from "@/components/detent/components/prompt-tray/PromptTray";
+import type { PendingWorkspaceMessage } from "../Project/ProjectWorkspacePage";
 import { CitationDrawer } from "./CitationDrawer";
-import { DeveloperRunLog } from "./DeveloperRunLog";
+import { RunTimeline, getToolDisplayMeta } from "./DeveloperRunLog";
 import { MarkdownContent } from "./MarkdownContent";
 import { OutboundPreviewModal } from "./OutboundPreviewModal";
+import { WebFetchModal } from "./WebFetchModal";
 
 const RAG_STARTER_PROMPTS = [
   "帮我总结这份资料的核心要点",
@@ -49,16 +60,21 @@ const RAG_STARTER_PROMPTS = [
   "文档里有哪些必须注意的限制或规定？",
 ];
 
-const ACCEPT_DOC_EXT = ".pdf,.docx,.doc,.txt,.md,.xlsx";
+const ACCEPT_DOC_EXT = ".pdf,.docx,.doc,.txt,.md,.xlsx,.csv";
 
 export type QuickActionType = "creation" | "meeting" | "device" | "tools" | "kb";
 
 interface ChatPageProps {
   activeSessionId: string | null;
   activeSession: Session | null;
+  activeProject: Project | null;
   health: HealthStatus | null;
+  onSwitchModel?: (payload: SwitchModelPayload) => Promise<void>;
+  onOpenProjectWorkspace?: (projectId: string) => void;
   prefillPrompt?: string | null;
   onConsumedPrefillPrompt?: () => void;
+  initialPendingMessage?: PendingWorkspaceMessage | null;
+  onConsumedInitialPendingMessage?: () => void;
   onSessionCreated: (session: Session) => void;
   onSessionsChanged: () => Promise<void>;
   onQuickAction: (action: QuickActionType) => void;
@@ -67,9 +83,14 @@ interface ChatPageProps {
 export function ChatPage({
   activeSessionId,
   activeSession,
+  activeProject,
   health,
+  onSwitchModel,
+  onOpenProjectWorkspace,
   prefillPrompt,
   onConsumedPrefillPrompt,
+  initialPendingMessage,
+  onConsumedInitialPendingMessage,
   onSessionCreated,
   onSessionsChanged,
   onQuickAction,
@@ -77,13 +98,15 @@ export function ChatPage({
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [kbs, setKbs] = useState<KnowledgeBase[]>([]);
   const [selectedKbId, setSelectedKbId] = useState<string | null>(null);
-  const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [webModalOpen, setWebModalOpen] = useState(false);
+  const [autoWebFetch, setAutoWebFetch] = useState(false);
+  const [trayFileCount, setTrayFileCount] = useState(0);
+  const [liveStageLabel, setLiveStageLabel] = useState("正在思考…");
 
-  // 文档拖拽/上传状态
-  const [dragging, setDragging] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  // 页面级拖拽覆盖态（非输入框区域拖入时触发）
+  const [pageDragging, setPageDragging] = useState(false);
   const [bannerToast, setBannerToast] = useState<{
     type: "success" | "error";
     text: string;
@@ -101,13 +124,20 @@ export function ChatPage({
     open: boolean;
     question: string;
     candidates: SourceReference[];
+    webAttachments?: WebAttachmentPayload[];
+    autoWebFetch?: boolean;
   }>({ open: false, question: "", candidates: [] });
   const [preparingCloudPreview, setPreparingCloudPreview] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const trayRef = useRef<PromptTrayHandle | null>(null);
+  const pendingKbCreateRef = useRef<Promise<{ id: string; name: string }> | null>(null);
+  const selectedKbIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    selectedKbIdRef.current = selectedKbId;
+  }, [selectedKbId]);
 
   const isCloudMode = health?.model_mode === "cloud";
 
@@ -129,30 +159,34 @@ export function ChatPage({
   }, []);
 
   useEffect(() => {
-    refreshKbs();
+    void refreshKbs();
   }, [refreshKbs]);
 
   useEffect(() => {
     if (prefillPrompt) {
-      setInput(prefillPrompt);
+      trayRef.current?.setText(prefillPrompt);
       onConsumedPrefillPrompt?.();
-      setTimeout(() => textareaRef.current?.focus(), 40);
+      setTimeout(() => trayRef.current?.focus(), 40);
     }
   }, [prefillPrompt, onConsumedPrefillPrompt]);
 
-  // 切换会话时加载消息与同步绑定的知识库
+  // 切换会话或所属项目时同步消息与绑定的知识库
   useEffect(() => {
     setDrawerState({ open: false, sources: [], activeIndex: 0 });
     if (activeSessionId) {
       listMessages(activeSessionId)
         .then(setMessages)
         .catch(() => setMessages([]));
-      setSelectedKbId(activeSession?.kb_id ?? null);
+      const nextKb = activeSession?.kb_id ?? activeProject?.kb_id ?? null;
+      setSelectedKbId(nextKb);
+      selectedKbIdRef.current = nextKb;
     } else {
       setMessages([]);
-      setSelectedKbId(null);
+      const nextKb = activeProject?.kb_id ?? null;
+      setSelectedKbId(nextKb);
+      selectedKbIdRef.current = nextKb;
     }
-  }, [activeSessionId, activeSession?.kb_id]);
+  }, [activeSessionId, activeSession?.kb_id, activeProject?.kb_id]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -160,97 +194,130 @@ export function ChatPage({
 
   const currentKb = kbs.find((k) => k.id === selectedKbId) ?? null;
 
-  const handleSelectKb = async (nextKbId: string | null) => {
-    setSelectedKbId(nextKbId);
-    if (activeSessionId) {
-      try {
-        await updateSession(activeSessionId, { kb_id: nextKbId });
-        await onSessionsChanged();
-      } catch {
-        // ignore
+  const handleSelectKb = useCallback(
+    async (nextKbId: string | null) => {
+      setSelectedKbId(nextKbId);
+      selectedKbIdRef.current = nextKbId;
+      if (activeSessionId) {
+        try {
+          await updateSession(activeSessionId, { kb_id: nextKbId });
+          await onSessionsChanged();
+        } catch {
+          // ignore
+        }
       }
-    }
-  };
+    },
+    [activeSessionId, onSessionsChanged],
+  );
 
-  /** 零弹窗自动归档上传文档：已有绑定资料库则存入当前库，否则按首个文件名建库并绑定 */
-  const handleUploadFiles = async (fileList: FileList | File[]) => {
-    const files = Array.from(fileList);
-    if (files.length === 0 || uploading || streaming) return;
+  /** 将真实知识库列表映射为 PromptTray 的 `/` 菜单与挂载胶囊 */
+  const kbModes = useMemo<TrayMode[]>(
+    () =>
+      kbs.map((kb) => ({
+        id: kb.id,
+        label: kb.name,
+        note: `${kb.doc_count} 份文档 · 本地检索引用`,
+        color: "var(--md-accent, #2563eb)",
+        placeholder: `针对「${kb.name}」提问，或继续拖入文档…`,
+        icon: <FolderOpen className="h-3.5 w-3.5" />,
+      })),
+    [kbs],
+  );
 
-    setUploading(true);
-    try {
-      let targetKbId = selectedKbId;
-      let targetKbName = currentKb?.name ?? "";
+  const activeModelActor = useMemo(() => {
+    const m = isCloudMode
+      ? health?.cloud_model || health?.active_chat_model || "云端模型"
+      : health?.local_chat_model || health?.active_chat_model || "本机模型";
+    return isCloudMode ? `云端 · ${m}` : `本机 · ${m}`;
+  }, [health, isCloudMode]);
 
-      if (!targetKbId) {
+  /** 确保有目标资料库（并发多文件拖入时只自动创建一次资料库） */
+  const ensureTargetKb = useCallback(
+    async (firstFileName: string): Promise<{ id: string; name: string }> => {
+      const existingId = selectedKbIdRef.current ?? activeProject?.kb_id ?? null;
+      if (existingId) {
+        const found = kbs.find((k) => k.id === existingId);
+        return {
+          id: existingId,
+          name: found?.name ?? activeProject?.name ?? "当前资料库",
+        };
+      }
+      if (pendingKbCreateRef.current) {
+        return pendingKbCreateRef.current;
+      }
+
+      const promise = (async () => {
         const firstStem =
-          files[0].name.replace(/\.[^.]+$/, "").trim() || "对话导入资料";
+          firstFileName.replace(/\.[^.]+$/, "").trim() || "对话导入资料";
         const created = await createKb(
           firstStem.slice(0, 32),
           "由对话输入框快捷导入",
         );
-        targetKbId = created.id;
-        targetKbName = created.name;
-        setSelectedKbId(targetKbId);
+        selectedKbIdRef.current = created.id;
+        setSelectedKbId(created.id);
         if (activeSessionId) {
-          await updateSession(activeSessionId, { kb_id: targetKbId });
+          await updateSession(activeSessionId, { kb_id: created.id });
           await onSessionsChanged();
         }
-      }
+        return { id: created.id, name: created.name };
+      })();
 
-      let successCount = 0;
-      const failedNames: string[] = [];
-      for (const file of files) {
-        try {
-          const doc = await uploadDocument(targetKbId, file);
-          if (doc.status === "completed") {
-            successCount += 1;
-          } else {
-            failedNames.push(`${file.name}（${doc.error_msg || "解析失败"}）`);
-          }
-        } catch (err) {
-          failedNames.push(`${file.name}（${(err as Error).message}）`);
-        }
+      pendingKbCreateRef.current = promise;
+      try {
+        return await promise;
+      } finally {
+        pendingKbCreateRef.current = null;
+      }
+    },
+    [activeProject, activeSessionId, kbs, onSessionsChanged],
+  );
+
+  /** PromptTray 单文件回调：零弹窗自动归档并建立本机向量索引，驱动文件胶囊进度条 */
+  const handleTrayAttach = useCallback(
+    async (trayFile: TrayFile) => {
+      if (trayFile.kind === "paste" || trayFile.kind === "web") return;
+      if (!trayFile.file) return;
+
+      const target = await ensureTargetKb(trayFile.file.name);
+      const doc = await uploadDocument(target.id, trayFile.file);
+      if (doc.status !== "completed") {
+        const msg = `${trayFile.name}（${doc.error_msg || "解析失败"}）`;
+        showToast("error", `导入失败：${msg}`);
+        throw new Error(msg);
       }
 
       await refreshKbs();
+      showToast(
+        "success",
+        `已在本机索引「${trayFile.name}」至「${target.name}」，可直接提问`,
+      );
+    },
+    [ensureTargetKb, refreshKbs, showToast],
+  );
 
-      if (successCount > 0 && failedNames.length === 0) {
-        showToast(
-          "success",
-          `已在本机索引 ${successCount} 份文档至「${targetKbName}」，可直接提问`,
-        );
-      } else if (successCount > 0) {
-        showToast(
-          "error",
-          `成功 ${successCount} 份，失败：${failedNames.join("、")}`,
-        );
-      } else {
-        showToast("error", `导入失败：${failedNames.join("、")}`);
-      }
-    } catch (err) {
-      showToast("error", `文档导入失败：${(err as Error).message}`);
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  const handleDragOver = (e: DragEvent<HTMLDivElement>) => {
+  const handlePageDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.dataTransfer.types.includes("Files")) return;
     e.preventDefault();
-    if (!dragging) setDragging(true);
+    if ((e.target as HTMLElement)?.closest(".pt-root")) {
+      if (pageDragging) setPageDragging(false);
+      return;
+    }
+    if (!pageDragging) setPageDragging(true);
   };
 
-  const handleDragLeave = (e: DragEvent<HTMLDivElement>) => {
+  const handlePageDragLeave = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     if (e.currentTarget.contains(e.relatedTarget as Node)) return;
-    setDragging(false);
+    setPageDragging(false);
   };
 
-  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
+  const handlePageDrop = (e: DragEvent<HTMLDivElement>) => {
+    setPageDragging(false);
+    if ((e.target as HTMLElement)?.closest(".pt-root")) return;
     e.preventDefault();
-    setDragging(false);
     if (e.dataTransfer.files?.length) {
-      void handleUploadFiles(e.dataTransfer.files);
+      trayRef.current?.attach(Array.from(e.dataTransfer.files).map(fromFile));
+      trayRef.current?.focus();
     }
   };
 
@@ -271,161 +338,268 @@ export function ChatPage({
   };
 
   /** 真正执行 SSE 流式对话请求 */
-  const executeSend = async (
-    question: string,
-    approvedSources?: SourceReference[],
-  ) => {
-    let sessionId = activeSessionId;
-    if (!sessionId) {
-      const created = await createSession(
-        question.slice(0, 20) || "新对话",
-        selectedKbId,
-      );
-      sessionId = created.id;
-      onSessionCreated(created);
-    }
-
-    const now = new Date().toISOString();
-    const tempUserId = `temp-u-${Date.now()}`;
-    const tempAsstId = `temp-a-${Date.now()}`;
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: tempUserId,
-        session_id: sessionId!,
-        role: "user",
-        content: question,
-        created_at: now,
+  const executeSend = useCallback(
+    async (
+      question: string,
+      options?: {
+        approvedSources?: SourceReference[];
+        webAttachments?: WebAttachmentPayload[];
+        autoWeb?: boolean;
       },
-      {
-        id: tempAsstId,
-        session_id: sessionId!,
-        role: "assistant",
-        content: "",
-        tool_calls: [],
-        created_at: now,
-      },
-    ]);
-    setInput("");
-    setStreaming(true);
-
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    try {
-      await streamChat(
-        {
-          session_id: sessionId,
-          question,
-          kb_id: selectedKbId,
-          ...(approvedSources ? { selected_sources: approvedSources } : {}),
-        },
-        (event) => {
-          setMessages((prev) =>
-            prev.map((m) => {
-              if (m.id !== tempAsstId) return m;
-              if (event.type === "token") {
-                return { ...m, content: m.content + event.content };
-              }
-              if (event.type === "sources") {
-                return { ...m, sources: event.sources };
-              }
-              if (event.type === "tool_start") {
-                const calls: ToolCallRecord[] = [
-                  ...(m.tool_calls ?? []),
-                  {
-                    tool: event.tool,
-                    input: event.input,
-                    output: "",
-                    status: "running",
-                  },
-                ];
-                return { ...m, tool_calls: calls };
-              }
-              if (event.type === "tool_end") {
-                const calls = [...(m.tool_calls ?? [])];
-                for (let i = calls.length - 1; i >= 0; i--) {
-                  if (
-                    calls[i].tool === event.tool &&
-                    calls[i].status === "running"
-                  ) {
-                    calls[i] = {
-                      ...calls[i],
-                      output: event.output,
-                      status: "done",
-                    };
-                    break;
-                  }
-                }
-                return { ...m, tool_calls: calls };
-              }
-              if (event.type === "error") {
-                return {
-                  ...m,
-                  content: m.content + `\n\n> ⚠️ ${event.message}`,
-                };
-              }
-              if (event.type === "done") {
-                return {
-                  ...m,
-                  id: event.message_id,
-                  meta: event.meta,
-                };
-              }
-              return m;
-            }),
-          );
-        },
-        controller.signal,
-      );
-      await onSessionsChanged();
-    } catch (err) {
-      if ((err as Error).name !== "AbortError") {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === tempAsstId
-              ? {
-                  ...m,
-                  content:
-                    m.content + `\n\n> ⚠️ 请求失败：${(err as Error).message}`,
-                }
-              : m,
-          ),
+    ) => {
+      const activeKbId = selectedKbIdRef.current ?? activeProject?.kb_id ?? null;
+      let sessionId = activeSessionId;
+      if (!sessionId) {
+        const created = await createSession(
+          question.slice(0, 20) || "新对话",
+          activeKbId,
+          activeProject?.id ?? null,
         );
+        sessionId = created.id;
+        onSessionCreated(created);
       }
-    } finally {
-      abortRef.current = null;
-      setStreaming(false);
-    }
-  };
+
+      const now = new Date().toISOString();
+      const tempUserId = `temp-u-${Date.now()}`;
+      const tempAsstId = `temp-a-${Date.now()}`;
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: tempUserId,
+          session_id: sessionId!,
+          role: "user",
+          content: question,
+          created_at: now,
+        },
+        {
+          id: tempAsstId,
+          session_id: sessionId!,
+          role: "assistant",
+          content: "",
+          tool_calls: [],
+          created_at: now,
+        },
+      ]);
+      setStreaming(true);
+      setLiveStageLabel(
+        activeKbId
+          ? "正在检索本机文档…"
+          : options?.webAttachments?.length
+            ? "正在整合网页内容…"
+            : "正在思考…",
+      );
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      try {
+        await streamChat(
+          {
+            session_id: sessionId,
+            question,
+            kb_id: activeKbId,
+            ...(options?.approvedSources
+              ? { selected_sources: options.approvedSources }
+              : {}),
+            ...(options?.webAttachments && options.webAttachments.length > 0
+              ? { web_attachments: options.webAttachments }
+              : {}),
+            auto_web_fetch: options?.autoWeb ?? autoWebFetch,
+          },
+          (event) => {
+            if (event.type === "tool_start") {
+              setLiveStageLabel(`${getToolDisplayMeta(event.tool).running}…`);
+            } else if (event.type === "tool_end") {
+              setLiveStageLabel("正在整理工具结果…");
+            } else if (event.type === "sources") {
+              setLiveStageLabel(
+                event.sources.length > 0
+                  ? `已匹配 ${event.sources.length} 段引用，正在生成回复…`
+                  : "正在生成回复…",
+              );
+            } else if (event.type === "token") {
+              setLiveStageLabel("正在流式输出…");
+            }
+            setMessages((prev) =>
+              prev.map((m) => {
+                if (m.id !== tempAsstId) return m;
+                if (event.type === "token") {
+                  return { ...m, content: m.content + event.content };
+                }
+                if (event.type === "sources") {
+                  return { ...m, sources: event.sources };
+                }
+                if (event.type === "tool_start") {
+                  const calls: ToolCallRecord[] = [
+                    ...(m.tool_calls ?? []),
+                    {
+                      tool: event.tool,
+                      input: event.input,
+                      output: "",
+                      status: "running",
+                    },
+                  ];
+                  return { ...m, tool_calls: calls };
+                }
+                if (event.type === "tool_end") {
+                  const calls = [...(m.tool_calls ?? [])];
+                  for (let i = calls.length - 1; i >= 0; i--) {
+                    if (
+                      calls[i].tool === event.tool &&
+                      calls[i].status === "running"
+                    ) {
+                      calls[i] = {
+                        ...calls[i],
+                        output: event.output,
+                        status: "done",
+                      };
+                      break;
+                    }
+                  }
+                  return { ...m, tool_calls: calls };
+                }
+                if (event.type === "error") {
+                  return {
+                    ...m,
+                    content: m.content + `\n\n> ⚠️ ${event.message}`,
+                  };
+                }
+                if (event.type === "done") {
+                  return {
+                    ...m,
+                    id: event.message_id,
+                    meta: event.meta,
+                  };
+                }
+                return m;
+              }),
+            );
+          },
+          controller.signal,
+        );
+        await onSessionsChanged();
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === tempAsstId
+                ? {
+                    ...m,
+                    content:
+                      m.content + `\n\n> ⚠️ 请求失败：${(err as Error).message}`,
+                  }
+                : m,
+            ),
+          );
+        }
+      } finally {
+        abortRef.current = null;
+        setStreaming(false);
+      }
+    },
+    [
+      activeProject?.id,
+      activeProject?.kb_id,
+      activeSessionId,
+      autoWebFetch,
+      onSessionCreated,
+      onSessionsChanged,
+    ],
+  );
 
   /** 发送入口：云端 + 挂载知识库时，先本地检索并弹出「确认本次发送范围」 */
-  const sendQuestion = async (rawQuestion: string) => {
-    const question = rawQuestion.trim();
-    if (!question || streaming || preparingCloudPreview) return;
+  const sendQuestion = useCallback(
+    async (
+      rawQuestion: string,
+      opts?: { webAttachments?: WebAttachmentPayload[]; autoWeb?: boolean },
+    ) => {
+      const question = rawQuestion.trim();
+      if (!question || streaming || preparingCloudPreview) return;
 
-    if (isCloudMode && selectedKbId) {
-      setPreparingCloudPreview(true);
-      try {
-        const candidates = await retrieveDocuments(selectedKbId, question);
-        if (candidates.length > 0) {
-          setOutboundPreview({
-            open: true,
-            question,
-            candidates,
-          });
+      const activeKbId = selectedKbIdRef.current ?? activeProject?.kb_id ?? null;
+      if (isCloudMode && activeKbId) {
+        setPreparingCloudPreview(true);
+        try {
+          const candidates = await retrieveDocuments(activeKbId, question);
+          if (candidates.length > 0) {
+            setOutboundPreview({
+              open: true,
+              question,
+              candidates,
+              webAttachments: opts?.webAttachments,
+              autoWebFetch: opts?.autoWeb,
+            });
+            setPreparingCloudPreview(false);
+            return;
+          }
+        } catch {
+          // 检索预览失败则降级正常发送
+        } finally {
           setPreparingCloudPreview(false);
-          return;
         }
-      } catch {
-        // 检索预览失败则降级正常发送
-      } finally {
-        setPreparingCloudPreview(false);
       }
+
+      await executeSend(question, {
+        webAttachments: opts?.webAttachments,
+        autoWeb: opts?.autoWeb,
+      });
+    },
+    [activeProject?.kb_id, executeSend, isCloudMode, preparingCloudPreview, streaming],
+  );
+
+  // 从项目工作台首页提交首条消息进入对话时自动发送
+  useEffect(() => {
+    if (!initialPendingMessage || !activeSessionId) return;
+    const pending = initialPendingMessage;
+    onConsumedInitialPendingMessage?.();
+    if (pending.autoWebFetch !== undefined) {
+      setAutoWebFetch(pending.autoWebFetch);
+    }
+    void sendQuestion(pending.question, {
+      webAttachments: pending.webAttachments,
+      autoWeb: pending.autoWebFetch,
+    });
+  }, [
+    activeSessionId,
+    initialPendingMessage,
+    onConsumedInitialPendingMessage,
+    sendQuestion,
+  ]);
+
+  /** 接收 PromptTray 提交：合并长粘贴文本与网页附件胶囊 */
+  const handleTraySend = (msg: TrayMessage) => {
+    const pastedBlocks = msg.files
+      .filter((f) => f.kind === "paste" && f.text)
+      .map((f) => f.text!.trim());
+    const webAttachments: WebAttachmentPayload[] = msg.files
+      .filter((f) => f.kind === "web" && f.url)
+      .map((f) => ({
+        url: f.url!,
+        title: f.name,
+        content: f.text || "",
+      }));
+
+    const parts = [msg.text.trim(), ...pastedBlocks].filter(Boolean);
+    if (parts.length > 0) {
+      void sendQuestion(parts.join("\n\n"), {
+        webAttachments: webAttachments.length > 0 ? webAttachments : undefined,
+        autoWeb: autoWebFetch,
+      });
+      return;
     }
 
-    await executeSend(question);
+    if (webAttachments.length > 0) {
+      void sendQuestion("请帮我总结已附加网页的核心内容与要点", {
+        webAttachments,
+        autoWeb: autoWebFetch,
+      });
+      return;
+    }
+
+    if (msg.files.length > 0) {
+      void sendQuestion("请帮我总结刚导入的文档核心内容与关键信息");
+    }
   };
 
   const handleRegenerate = () => {
@@ -440,159 +614,67 @@ export function ChatPage({
   };
 
   const isEmptyState = messages.length === 0;
+  const hasContextAttachments =
+    Boolean(selectedKbId) || Boolean(activeProject) || trayFileCount > 0;
 
-  /** 一体化大圆角输入框卡片（空态居中、对话态吸底共用） */
+  /** Detent PromptTray 一体化输入框（模型选择收敛至顶栏唯一入口；云端提醒仅在带资料/附件时出现） */
   const renderInputCard = () => (
     <div className="w-full">
-      {/* 云端发送提示条 */}
-      {isCloudMode && (
+      {isCloudMode && hasContextAttachments && (
         <div className="mb-2 flex items-center gap-1.5 px-1 text-[11.5px] text-text-muted">
-          <Cloud className="h-3.5 w-3.5 text-[#d97706]" />
+          <Cloud className="h-3.5 w-3.5 shrink-0 text-[#d97706]" />
           <span>
-            当前将发往云端 ·{" "}
-            <span className="font-medium text-text-secondary">
-              {health?.cloud_model || "未配置"}
-            </span>
-            {selectedKbId
-              ? "（提问前可逐段确认外发片段）"
-              : "（可在左上角切回本机推理）"}
+            当前为云端模式（{health?.cloud_model || "未配置"}），本轮携带本地资料或附件——发送前将弹窗由你逐段确认外发范围
           </span>
         </div>
       )}
 
-      <div className="rounded-2xl border border-border bg-canvas shadow-[0_4px_24px_rgba(15,23,42,0.06)] transition-all focus-within:border-accent/50 focus-within:shadow-[0_6px_28px_rgba(37,99,235,0.1)]">
-        <div className="px-4 pt-3.5 pb-2">
-          <textarea
-            ref={textareaRef}
-            rows={isEmptyState ? 2 : 1}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void sendQuestion(input);
-              }
-            }}
-            placeholder={
-              currentKb
-                ? `针对「${currentKb.name}」提问，或继续拖入文档...`
-                : "输入问题，或拖入文档（PDF / Word / TXT / MD / Excel）"
-            }
-            className="max-h-40 w-full resize-none bg-transparent text-[14.5px] leading-6 text-text-primary outline-none placeholder:text-text-muted"
-          />
-        </div>
-
-        {/* 输入框底部工具栏 */}
-        <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {/* + 上传文档按钮 */}
-            <button
-              type="button"
-              disabled={uploading || streaming}
-              onClick={() => fileInputRef.current?.click()}
-              title="上传文档并自动建本机索引"
-              className="flex h-8 w-8 items-center justify-center rounded-xl border border-border/80 bg-sidebar text-text-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent disabled:opacity-50"
-            >
-              {uploading ? (
-                <Loader2 className="h-4 w-4 animate-spin text-accent" />
-              ) : (
-                <Plus className="h-4 w-4" />
-              )}
-            </button>
-
-            {/* 资料库挂载胶囊 */}
-            <div
-              className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs transition-colors ${
-                selectedKbId
-                  ? "border-accent/40 bg-accent-soft text-accent"
-                  : "border-border/80 bg-sidebar text-text-secondary hover:bg-surface"
-              }`}
-            >
-              <FolderOpen className="h-3.5 w-3.5 shrink-0" />
-              <select
-                value={selectedKbId ?? ""}
-                disabled={streaming}
-                onChange={(e) => handleSelectKb(e.target.value || null)}
-                className="max-w-[175px] cursor-pointer truncate bg-transparent font-medium outline-none disabled:cursor-not-allowed"
-              >
-                <option value="">选资料库（通用对话）</option>
-                {kbs.map((kb) => (
-                  <option key={kb.id} value={kb.id}>
-                    {kb.name}（{kb.doc_count} 份）
-                  </option>
-                ))}
-              </select>
-              {selectedKbId && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectKb(null)}
-                  title="取消挂载资料库"
-                  className="rounded p-0.5 hover:bg-accent/15"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* 右下角发送 / 停止按钮 */}
-          {streaming ? (
-            <button
-              type="button"
-              onClick={handleStop}
-              title="停止生成"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#fef2f2] text-[#dc2626] transition-colors hover:bg-[#fee2e2]"
-            >
-              <Square className="h-3.5 w-3.5 fill-current" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void sendQuestion(input)}
-              disabled={!input.trim() || preparingCloudPreview}
-              title="发送（Enter）"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-white transition-colors hover:bg-accent-hover disabled:bg-border disabled:text-text-muted"
-            >
-              {preparingCloudPreview ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <ArrowUp className="h-4 w-4" />
-              )}
-            </button>
-          )}
-        </div>
-      </div>
+      <PromptTray
+        ref={trayRef}
+        models={[]}
+        statusActor={activeModelActor}
+        onFilesCountChange={setTrayFileCount}
+        modes={kbModes}
+        mode={selectedKbId}
+        onModeChange={(id) => void handleSelectKb(id)}
+        placeholder={
+          activeProject
+            ? `在项目「${activeProject.name}」中提问，或继续拖入文档…`
+            : currentKb
+              ? `针对「${currentKb.name}」提问，或继续拖入文档…`
+              : "输入问题，或拖入文档（PDF / Word / TXT / MD / Excel / CSV）"
+        }
+        hintText="，或输入 / 上传文档与读取网页"
+        thinkingLabel={
+          preparingCloudPreview ? "正在本机检索外发片段…" : liveStageLabel
+        }
+        showFlags={false}
+        voice={false}
+        accept={ACCEPT_DOC_EXT}
+        onRequestWebFetch={() => setWebModalOpen(true)}
+        autoWebFetch={autoWebFetch}
+        onAutoWebFetchChange={setAutoWebFetch}
+        busy={streaming || preparingCloudPreview}
+        onAttach={handleTrayAttach}
+        onSend={handleTraySend}
+        onStop={handleStop}
+      />
     </div>
   );
 
   return (
     <div
       className="relative flex h-full w-full overflow-hidden bg-canvas"
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
+      onDragOver={handlePageDragOver}
+      onDragLeave={handlePageDragLeave}
+      onDrop={handlePageDrop}
     >
-      {/* 隐藏文件选择器 */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        accept={ACCEPT_DOC_EXT}
-        className="hidden"
-        onChange={(e) => {
-          if (e.target.files?.length) {
-            void handleUploadFiles(e.target.files);
-          }
-          e.target.value = "";
-        }}
-      />
-
       {/* 顶部浮动索引通知 Toast */}
       {bannerToast && (
         <div
-          className={`absolute left-1/2 top-3 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-1.5 text-xs font-medium shadow-lg ${
+          className={`absolute left-1/2 top-3 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full px-4 py-1.5 text-[12px] font-medium shadow-lg ${
             bannerToast.type === "success"
-              ? "bg-[#111827] text-white"
+              ? "bg-primary text-primary-ink"
               : "bg-[#dc2626] text-white"
           }`}
         >
@@ -607,93 +689,138 @@ export function ChatPage({
         </div>
       )}
 
-      {/* 拖拽上传覆盖层 */}
-      {dragging && (
-        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center rounded-3xl border-2 border-dashed border-accent bg-accent-soft/85 backdrop-blur-[2px]">
-          <FilePlus2 className="mb-3 h-10 w-10 text-accent" />
-          <div className="text-base font-semibold text-accent">
+      {/* 页面级拖拽上传覆盖层 */}
+      {pageDragging && (
+        <div className="pointer-events-none absolute inset-3 z-40 flex flex-col items-center justify-center rounded-2xl border border-dashed border-accent bg-accent-soft/85 backdrop-blur-[2px]">
+          <FilePlus2 className="mb-3 h-9 w-9 text-accent" />
+          <div className="text-[14px] font-medium text-accent">
             松开即可导入文档并建立本机索引
           </div>
-          <div className="mt-1 text-xs text-text-secondary">
-            支持 PDF、Word、TXT、Markdown、Excel
+          <div className="mt-1 text-[12px] text-text-secondary">
+            支持 PDF、Word、TXT、Markdown、Excel、CSV
           </div>
         </div>
       )}
 
       {/* 中间对话主栏 */}
       <section className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* 归属项目上下文条 */}
+        {activeProject && (
+          <div className="flex shrink-0 items-center justify-between border-b border-border/70 bg-surface/40 px-5 py-1.5 text-[12px]">
+            <div className="flex min-w-0 items-center gap-2 text-text-secondary">
+              <Folder className="h-3.5 w-3.5 shrink-0 text-text-muted" />
+              <span className="truncate">
+                项目工作区：
+                <span className="font-medium text-text-primary">
+                  {activeProject.name}
+                </span>
+              </span>
+              <span className="text-border">·</span>
+              <span className="tnum shrink-0 text-text-muted">
+                {activeProject.doc_count} 份本地文档
+              </span>
+            </div>
+            {onOpenProjectWorkspace && (
+              <button
+                type="button"
+                onClick={() => onOpenProjectWorkspace(activeProject.id)}
+                className="shrink-0 text-[11.5px] font-medium text-text-muted transition-colors hover:text-text-primary"
+              >
+                查看工作区 →
+              </button>
+            )}
+          </div>
+        )}
+
         {isEmptyState ? (
-          /* 新对话居中工作台首页（视频 00:12 & 00:46 同款） */
+          /* 新对话居中工作台首页 */
           <div className="flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 py-10">
             <div className="flex w-full max-w-[680px] flex-col items-center">
-              <TianxiLogo size={currentKb ? "md" : "lg"} className="mb-4" />
-              <h1 className="text-[26px] font-semibold tracking-tight text-text-primary">
-                {currentKb ? "想了解资料里的什么？" : "你好，我是天禧"}
+              <TianxiLogo
+                size={currentKb || activeProject ? "sm" : "md"}
+                className="mb-4"
+              />
+              <h1 className="text-[24px] font-medium tracking-[-0.025em] text-text-primary">
+                {activeProject
+                  ? `在「${activeProject.name}」开始新对话`
+                  : currentKb
+                    ? "想了解资料里的什么？"
+                    : "你好，我是天禧"}
               </h1>
-              <p className="mt-1.5 text-xs text-text-muted">
-                {currentKb
-                  ? `当前挂载资料库：${currentKb.name}（${currentKb.doc_count} 份文档，支持引用原文定位）`
-                  : "本地隐私优先的桌面 AI 办公助手 · 支持端云一键切换"}
+              <p className="mt-1.5 text-[12.5px] text-text-muted">
+                {activeProject
+                  ? `工作区路径：${activeProject.folder_path} · 已索引 ${activeProject.doc_count} 份文档`
+                  : currentKb
+                    ? `当前挂载资料库：${currentKb.name}（${currentKb.doc_count} 份文档，支持行内引用定位）`
+                    : "本地隐私优先的桌面 AI 工作台 · 支持项目文件夹、公开网页读取与端云切换"}
               </p>
 
-              {/* 居中大输入框 */}
-              <div className="mt-7 w-full">{renderInputCard()}</div>
+              {/* 居中 Detent PromptTray */}
+              <div className="mt-6 w-full">{renderInputCard()}</div>
 
               {/* 快捷功能胶囊（零假按钮，全接真实能力） */}
-              {currentKb ? (
-                <div className="mt-4 flex flex-wrap justify-center gap-2">
+              {currentKb || activeProject ? (
+                <div className="mt-4 flex flex-wrap justify-center gap-1.5">
                   {RAG_STARTER_PROMPTS.map((q) => (
                     <button
                       key={q}
                       type="button"
                       onClick={() => void sendQuestion(q)}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3.5 py-1.5 text-xs font-medium text-text-secondary shadow-xs transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3 py-1.5 text-[12px] text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"
                     >
-                      <BookOpen className="h-3.5 w-3.5 text-accent" />
+                      <BookOpen className="h-3.5 w-3.5 text-text-muted" />
                       <span>{q}</span>
                     </button>
                   ))}
                 </div>
               ) : (
-                <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
                   <button
                     type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3.5 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
+                    onClick={() => trayRef.current?.openFilePicker()}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3 py-1.5 text-[12px] text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"
                   >
-                    <FileText className="h-3.5 w-3.5 text-[#2563eb]" />
+                    <FileText className="h-3.5 w-3.5 text-text-muted" />
                     <span>读文档</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => onQuickAction("creation")}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3.5 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
+                    onClick={() => setWebModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3 py-1.5 text-[12px] text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"
                   >
-                    <PenTool className="h-3.5 w-3.5 text-[#7c3aed]" />
+                    <Globe className="h-3.5 w-3.5 text-text-muted" />
+                    <span>读网页</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onQuickAction("creation")}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3 py-1.5 text-[12px] text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"
+                  >
+                    <PenTool className="h-3.5 w-3.5 text-text-muted" />
                     <span>写草稿</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onQuickAction("meeting")}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3.5 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3 py-1.5 text-[12px] text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"
                   >
-                    <Mic className="h-3.5 w-3.5 text-[#0891b2]" />
+                    <Mic className="h-3.5 w-3.5 text-text-muted" />
                     <span>会议纪要</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onQuickAction("device")}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3.5 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3 py-1.5 text-[12px] text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"
                   >
-                    <Cpu className="h-3.5 w-3.5 text-[#16a34a]" />
+                    <Cpu className="h-3.5 w-3.5 text-text-muted" />
                     <span>硬件诊断</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => onQuickAction("tools")}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3.5 py-2 text-xs font-medium text-text-secondary transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-accent"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3 py-1.5 text-[12px] text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"
                   >
-                    <StickyNote className="h-3.5 w-3.5 text-[#d97706]" />
+                    <StickyNote className="h-3.5 w-3.5 text-text-muted" />
                     <span>记便签</span>
                   </button>
                 </div>
@@ -709,6 +836,7 @@ export function ChatPage({
                   const isUser = msg.role === "user";
                   const isLastAssistant = !isUser && idx === messages.length - 1;
                   const sources = msg.sources ?? [];
+                  const toolCalls = msg.tool_calls ?? [];
 
                   return (
                     <div
@@ -723,24 +851,29 @@ export function ChatPage({
 
                       <div className={isUser ? "max-w-[78%]" : "min-w-0 flex-1"}>
                         {isUser ? (
-                          <div className="rounded-2xl bg-surface px-4 py-2.5 text-[14.5px] leading-relaxed text-text-primary whitespace-pre-wrap">
+                          <div className="rounded-[14px] bg-surface px-4 py-2.5 text-[14px] leading-relaxed text-text-primary whitespace-pre-wrap">
                             {msg.content}
                           </div>
                         ) : (
                           <div>
+                            {/* 统一单条状态时间线（运行中带实时秒表与取消；完成后单行收拢，点开看参数/返回与端云信息） */}
+                            <RunTimeline
+                              toolCalls={toolCalls}
+                              meta={msg.meta}
+                              sourceCount={sources.length}
+                              running={streaming && isLastAssistant}
+                              onCancel={handleStop}
+                            />
+
                             {msg.content ? (
                               <MarkdownContent
                                 content={msg.content}
+                                sources={sources}
                                 citationCount={sources.length}
                                 onCiteClick={(cIdx) =>
                                   openCitation(sources, cIdx)
                                 }
                               />
-                            ) : streaming && isLastAssistant ? (
-                              <div className="flex items-center gap-2 py-1.5 text-sm text-text-muted">
-                                <Loader2 className="h-4 w-4 animate-spin text-accent" />
-                                <span>正在思考...</span>
-                              </div>
                             ) : null}
 
                             {/* 底部引用按钮 + 复制/重新生成 */}
@@ -750,16 +883,16 @@ export function ChatPage({
                                   <button
                                     type="button"
                                     onClick={() => openCitation(sources, 0)}
-                                    className="inline-flex items-center gap-1 rounded-lg border border-accent/30 bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent transition-colors hover:bg-accent hover:text-white"
+                                    className="inline-flex items-center gap-1 rounded-[7px] border border-border bg-surface px-2.5 py-1 text-[12px] font-medium text-text-primary transition-colors hover:bg-surface-hover"
                                   >
-                                    <BookOpen className="h-3.5 w-3.5" />
-                                    <span>原文 {sources.length}</span>
+                                    <BookOpen className="h-3.5 w-3.5 text-accent" />
+                                    <span>来源 {sources.length}</span>
                                   </button>
                                 )}
                                 <button
                                   type="button"
                                   onClick={() => handleCopy(msg)}
-                                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-text-muted transition-colors hover:bg-surface hover:text-text-primary"
+                                  className="inline-flex items-center gap-1 rounded-[7px] px-2 py-1 text-[12px] text-text-muted transition-colors hover:bg-surface hover:text-text-primary"
                                 >
                                   {copiedMsgId === msg.id ? (
                                     <Check className="h-3.5 w-3.5 text-[#16a34a]" />
@@ -774,7 +907,7 @@ export function ChatPage({
                                   <button
                                     type="button"
                                     onClick={handleRegenerate}
-                                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-text-muted transition-colors hover:bg-surface hover:text-text-primary"
+                                    className="inline-flex items-center gap-1 rounded-[7px] px-2 py-1 text-[12px] text-text-muted transition-colors hover:bg-surface hover:text-text-primary"
                                   >
                                     <RotateCcw className="h-3.5 w-3.5" />
                                     <span>重新生成</span>
@@ -782,13 +915,6 @@ export function ChatPage({
                                 )}
                               </div>
                             )}
-
-                            {/* 开发者 · 运行记录折叠栏 */}
-                            <DeveloperRunLog
-                              toolCalls={msg.tool_calls}
-                              meta={msg.meta}
-                              sourceCount={sources.length}
-                            />
                           </div>
                         )}
                       </div>
@@ -829,9 +955,34 @@ export function ChatPage({
           setOutboundPreview({ open: false, question: "", candidates: [] })
         }
         onConfirm={(approved) => {
-          const q = outboundPreview.question;
+          const { question, webAttachments, autoWebFetch: autoW } = outboundPreview;
           setOutboundPreview({ open: false, question: "", candidates: [] });
-          void executeSend(q, approved);
+          void executeSend(question, {
+            approvedSources: approved,
+            webAttachments,
+            autoWeb: autoW,
+          });
+        }}
+      />
+
+      {/* 公开网页读取弹窗 */}
+      <WebFetchModal
+        open={webModalOpen}
+        onClose={() => setWebModalOpen(false)}
+        onAttached={(page) => {
+          setWebModalOpen(false);
+          trayRef.current?.attach([
+            {
+              id: `web-${Date.now()}`,
+              name: page.title,
+              size: page.char_count,
+              kind: "web",
+              url: page.url,
+              text: page.content,
+            },
+          ]);
+          trayRef.current?.focus();
+          showToast("success", `已读取网页「${page.title}」（${page.char_count} 字）`);
         }}
       />
     </div>

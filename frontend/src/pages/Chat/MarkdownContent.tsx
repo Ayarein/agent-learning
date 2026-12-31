@@ -1,7 +1,9 @@
-import { Children, cloneElement, isValidElement, ReactNode, useState } from "react";
+import { Children, cloneElement, isValidElement, ReactNode, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, FileText } from "lucide-react";
+import type { SourceReference } from "../../api/chat";
 
 function CodeBlock({
   language,
@@ -23,7 +25,7 @@ function CodeBlock({
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-border bg-sidebar">
+    <div className="my-3 overflow-hidden rounded-xl border border-border bg-surface/60">
       <div className="flex items-center justify-between border-b border-border bg-surface px-3.5 py-1.5 text-xs text-text-muted">
         <span className="font-mono">{language || "code"}</span>
         <button
@@ -46,10 +48,136 @@ function CodeBlock({
   );
 }
 
-/** 将文本中的 [1] [2] 替换为可点击的引用角标按钮 */
+/** Detent 风格行内引用角标：悬停/聚焦即刻浮出原文预览卡片，点击打开右侧完整抽屉 */
+function InlineCitationChip({
+  num,
+  source,
+  onClick,
+}: {
+  num: number;
+  source?: SourceReference;
+  onClick: () => void;
+}) {
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ x: number; y: number; above: boolean }>({
+    x: 0,
+    y: 0,
+    above: true,
+  });
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const show = () => {
+    if (!source || !btnRef.current) return;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    const r = btnRef.current.getBoundingClientRect();
+    const cardW = 320;
+    const above = r.top > 190;
+    const x = Math.max(12, Math.min(window.innerWidth - cardW - 12, r.left + r.width / 2 - cardW / 2));
+    const y = above ? r.top - 8 : r.bottom + 8;
+    setPos({ x, y, above });
+    setOpen(true);
+  };
+
+  const scheduleHide = () => {
+    if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current);
+    closeTimerRef.current = window.setTimeout(() => setOpen(false), 140);
+  };
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        onClick={() => {
+          setOpen(false);
+          onClick();
+        }}
+        onMouseEnter={show}
+        onMouseLeave={scheduleHide}
+        onFocus={show}
+        onBlur={scheduleHide}
+        aria-label={`查看引用 [${num}] 原文`}
+        className="mx-0.5 inline-flex h-[18px] min-w-[18px] -translate-y-[1px] items-center justify-center rounded bg-accent-soft px-1 text-[11px] font-semibold leading-none text-accent transition-colors hover:bg-accent hover:text-white"
+      >
+        {num}
+      </button>
+
+      {open &&
+        source &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            onMouseEnter={() => {
+              if (closeTimerRef.current !== null) {
+                window.clearTimeout(closeTimerRef.current);
+                closeTimerRef.current = null;
+              }
+            }}
+            onMouseLeave={scheduleHide}
+            style={{
+              left: pos.x,
+              top: pos.y,
+              transform: pos.above ? "translateY(-100%)" : "none",
+            }}
+            className="dt-card fixed z-50 w-[320px] max-w-[calc(100vw-24px)] overflow-hidden rounded-[12px] p-3 text-left shadow-[0_8px_30px_rgba(0,0,0,0.14)]"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <FileText className="h-3.5 w-3.5 shrink-0 text-accent" />
+                <span className="truncate text-[12px] font-medium text-text-primary">
+                  {source.source}
+                </span>
+              </div>
+              {typeof source.score === "number" && (
+                <span className="tnum shrink-0 rounded-full bg-accent-soft px-1.5 py-0.5 text-[10px] font-medium text-accent">
+                  {(source.score * 100).toFixed(0)}%
+                </span>
+              )}
+            </div>
+            <div className="mt-2 border-l-2 border-accent/60 bg-accent-soft/25 py-1.5 pl-2.5 pr-2 text-[12px] leading-[19px] text-text-secondary">
+              <p className="line-clamp-5 whitespace-pre-wrap">{source.content}</p>
+            </div>
+            <div className="mt-2 flex items-center justify-between text-[11px] text-text-muted">
+              <span>
+                {typeof source.chunk_index === "number"
+                  ? `第 ${source.chunk_index + 1} 段切片`
+                  : `来源 [${num}]`}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  onClick();
+                }}
+                className="font-medium text-accent hover:underline"
+              >
+                展开完整原文 →
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+/** 将文本中的 [1] [2] 替换为带悬停原文浮卡的引用角标 */
 function renderCitations(
   nodes: ReactNode,
   citationCount: number,
+  sources: SourceReference[] | undefined,
   onCiteClick?: (index: number) => void,
 ): ReactNode {
   if (!onCiteClick || citationCount <= 0) return nodes;
@@ -64,15 +192,12 @@ function renderCitations(
           const num = parseInt(match[1], 10);
           if (num >= 1 && num <= citationCount) {
             return (
-              <button
+              <InlineCitationChip
                 key={`cite-${idx}-${num}`}
-                type="button"
+                num={num}
+                source={sources?.[num - 1]}
                 onClick={() => onCiteClick(num - 1)}
-                title={`查看引用 [${num}] 原文`}
-                className="mx-0.5 inline-flex h-[18px] min-w-[18px] -translate-y-[1px] items-center justify-center rounded bg-accent-soft px-1 text-[11px] font-semibold leading-none text-accent transition-colors hover:bg-accent hover:text-white"
-              >
-                {num}
-              </button>
+              />
             );
           }
         }
@@ -81,10 +206,9 @@ function renderCitations(
     }
 
     if (isValidElement<{ children?: ReactNode }>(child) && child.props.children) {
-      // 不处理 code 元素内部
       if (child.type === "code" || child.type === "pre") return child;
       return cloneElement(child, {
-        children: renderCitations(child.props.children, citationCount, onCiteClick),
+        children: renderCitations(child.props.children, citationCount, sources, onCiteClick),
       });
     }
     return child;
@@ -94,16 +218,19 @@ function renderCitations(
 interface MarkdownContentProps {
   content: string;
   citationCount?: number;
+  sources?: SourceReference[];
   onCiteClick?: (index: number) => void;
 }
 
 export function MarkdownContent({
   content,
   citationCount = 0,
+  sources,
   onCiteClick,
 }: MarkdownContentProps) {
+  const effectiveCount = sources ? sources.length : citationCount;
   const wrap = (children: ReactNode) =>
-    renderCitations(children, citationCount, onCiteClick);
+    renderCitations(children, effectiveCount, sources, onCiteClick);
 
   return (
     <div className="prose-sm max-w-none space-y-2 text-[14.5px] leading-7 text-text-primary">
