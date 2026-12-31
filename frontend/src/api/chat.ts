@@ -3,6 +3,7 @@ export interface Session {
   title: string;
   pinned: boolean;
   kb_id: string | null;
+  project_id: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -20,6 +21,12 @@ export interface SourceReference {
   score?: number;
   chunk_index?: number | null;
   doc_id?: string | null;
+}
+
+export interface WebAttachmentPayload {
+  url: string;
+  title: string;
+  content: string;
 }
 
 export interface RunMeta {
@@ -57,11 +64,15 @@ export async function listSessions(keyword?: string): Promise<Session[]> {
   return data.sessions ?? [];
 }
 
-export async function createSession(title = "新对话", kbId: string | null = null): Promise<Session> {
+export async function createSession(
+  title = "新对话",
+  kbId: string | null = null,
+  projectId: string | null = null,
+): Promise<Session> {
   const resp = await fetch("/api/sessions", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title, kb_id: kbId }),
+    body: JSON.stringify({ title, kb_id: kbId, project_id: projectId }),
   });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
   return resp.json();
@@ -69,7 +80,12 @@ export async function createSession(title = "新对话", kbId: string | null = n
 
 export async function updateSession(
   sessionId: string,
-  patch: { title?: string; pinned?: boolean; kb_id?: string | null },
+  patch: {
+    title?: string;
+    pinned?: boolean;
+    kb_id?: string | null;
+    project_id?: string | null;
+  },
 ): Promise<Session> {
   const resp = await fetch(`/api/sessions/${sessionId}`, {
     method: "PATCH",
@@ -98,6 +114,8 @@ export async function streamChat(
     question: string;
     kb_id?: string | null;
     selected_sources?: SourceReference[];
+    web_attachments?: WebAttachmentPayload[];
+    auto_web_fetch?: boolean;
   },
   onEvent: (event: StreamEvent) => void,
   signal?: AbortSignal,

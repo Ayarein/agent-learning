@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -6,27 +6,37 @@ import {
   Cloud,
   Cpu,
   FileCheck2,
+  Folder,
+  FolderInput,
   FolderOpen,
+  FolderPlus,
   History,
-  MessageSquarePlus,
+  MessageSquare,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
   Pin,
   Plug,
+  Plus,
   RefreshCw,
   Search,
   Settings,
+  SquarePen,
+  Sun,
   Trash2,
   Wrench,
   X,
 } from "lucide-react";
 import type { Session } from "../api/chat";
 import type { HealthStatus } from "../api/health";
+import type { Project } from "../api/projects";
+import { CommandPalette } from "../components/CommandPalette";
 import { TianxiLogo } from "../components/TianxiLogo";
 
 export type NavKey =
   | "chat"
+  | "project"
   | "kb"
   | "results"
   | "tools"
@@ -34,13 +44,12 @@ export type NavKey =
   | "settings";
 
 interface NavItem {
-  key: NavKey;
+  key: Exclude<NavKey, "chat" | "project" | "settings">;
   label: string;
-  icon: typeof MessageSquarePlus;
+  icon: typeof FolderOpen;
 }
 
-export const PRIMARY_NAV_ITEMS: NavItem[] = [
-  { key: "chat", label: "新对话", icon: MessageSquarePlus },
+export const MODULE_NAV_ITEMS: NavItem[] = [
   { key: "kb", label: "我的资料", icon: FolderOpen },
   { key: "results", label: "我的成果", icon: FileCheck2 },
   { key: "tools", label: "小工具", icon: Wrench },
@@ -56,6 +65,12 @@ interface DesktopShellProps {
   activeNav: NavKey;
   onSelectNav: (key: NavKey) => void;
   onNewChat: () => void;
+  projects: Project[];
+  activeProjectId: string | null;
+  onSelectProject: (projectId: string) => void;
+  onOpenCreateProject: () => void;
+  onNewChatInProject: (projectId: string) => void;
+  onDeleteProject: (project: Project) => void;
   sessions: Session[];
   activeSessionId: string | null;
   sessionKeyword: string;
@@ -63,21 +78,39 @@ interface DesktopShellProps {
   onSelectSession: (sessionId: string) => void;
   onPinSession: (session: Session) => void;
   onRenameSession: (sessionId: string, title: string) => void;
+  onMoveSessionToProject: (sessionId: string, projectId: string | null) => void;
   onDeleteSession: (sessionId: string) => void;
   health: HealthStatus | null;
   loadingHealth: boolean;
   switchingModel: boolean;
   onRefreshHealth: () => void;
   onSwitchModel: (payload: SwitchModelPayload) => Promise<void>;
+  onQuickAction?: (action: "creation" | "meeting" | "device" | "tools" | "kb") => void;
   headerCenterTitle?: string;
   headerRight?: ReactNode;
   children: ReactNode;
+}
+
+function getInitialTheme(): "light" | "dark" {
+  try {
+    const saved = localStorage.getItem("tianxi-theme");
+    if (saved === "dark" || saved === "light") return saved;
+  } catch {
+    // ignore
+  }
+  return "light";
 }
 
 export function DesktopShell({
   activeNav,
   onSelectNav,
   onNewChat,
+  projects,
+  activeProjectId,
+  onSelectProject,
+  onOpenCreateProject,
+  onNewChatInProject,
+  onDeleteProject,
   sessions,
   activeSessionId,
   sessionKeyword,
@@ -85,42 +118,73 @@ export function DesktopShell({
   onSelectSession,
   onPinSession,
   onRenameSession,
+  onMoveSessionToProject,
   onDeleteSession,
   health,
   loadingHealth,
   switchingModel,
   onRefreshHealth,
   onSwitchModel,
+  onQuickAction,
   headerCenterTitle,
   headerRight,
   children,
 }: DesktopShellProps) {
   const [collapsed, setCollapsed] = useState(false);
-  const [modelMenuOpen, setModelMenuOpen] = useState(false);
-  const [showAllHistory, setShowAllHistory] = useState(false);
+  const [theme, setTheme] = useState<"light" | "dark">(getInitialTheme);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
+  const [movingSessionId, setMovingSessionId] = useState<string | null>(null);
+  const [historyModalOpen, setHistoryModalOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [modelMenuOpen, setModelMenuOpen] = useState(false);
+  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>({});
 
-  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const modelDropdownRef = useRef<HTMLDivElement | null>(null);
 
-  // Ctrl+K / Cmd+K 聚焦侧栏搜索框
+  // 同步亮/暗主题到 <html>（兼容 Detent 的 .dark 与 [data-theme]）
+  useEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = theme;
+    root.classList.toggle("dark", theme === "dark");
+    try {
+      localStorage.setItem("tianxi-theme", theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  // 选中项目或项目内会话时自动展开该项目
+  useEffect(() => {
+    if (activeProjectId) {
+      setExpandedProjects((prev) =>
+        prev[activeProjectId] === false ? prev : { ...prev, [activeProjectId]: true },
+      );
+    }
+  }, [activeProjectId]);
+
+  // Ctrl+K / Cmd+K 唤起全局命令面板
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setCollapsed(false);
-        setTimeout(() => searchInputRef.current?.focus(), 40);
+        setModelMenuOpen(false);
+        setPaletteOpen((v) => !v);
+      }
+      if (e.key === "Escape") {
+        setModelMenuOpen(false);
+        setHistoryModalOpen(false);
+        setMovingSessionId(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  // 点击外部关闭模型下拉菜单
+  // 点击外部关闭模型下拉
   useEffect(() => {
     if (!modelMenuOpen) return;
-    const onMouseDown = (e: MouseEvent) => {
+    const onClick = (e: MouseEvent) => {
       if (
         modelDropdownRef.current &&
         !modelDropdownRef.current.contains(e.target as Node)
@@ -128,8 +192,8 @@ export function DesktopShell({
         setModelMenuOpen(false);
       }
     };
-    window.addEventListener("mousedown", onMouseDown);
-    return () => window.removeEventListener("mousedown", onMouseDown);
+    document.addEventListener("mousedown", onClick);
+    return () => document.removeEventListener("mousedown", onClick);
   }, [modelMenuOpen]);
 
   const isCloudMode = health?.model_mode === "cloud";
@@ -137,23 +201,78 @@ export function DesktopShell({
   const activeModelName = health?.active_chat_model || "未配置模型";
   const cloudModelConfigured = Boolean(health?.cloud_model?.trim());
 
-  // 合并可用本地模型列表（去重）
-  const localModels = Array.from(
-    new Set(
-      [
-        ...(health?.models ?? []),
-        ...(health?.local_chat_model ? [health.local_chat_model] : []),
-      ].filter(Boolean),
-    ),
+  // 严格区分对话模型与向量模型（防止误选 bge-m3 等向量模型作为对话）
+  const localChatModels = useMemo(() => {
+    if (health?.chat_models && health.chat_models.length > 0) {
+      return health.chat_models;
+    }
+    const embedHint = /(embed|bge|m3e|gte-|e5-|minilm|rerank)/i;
+    const names = Array.from(
+      new Set(
+        [
+          ...(health?.models ?? []).filter((m) => !embedHint.test(m)),
+          ...(health?.local_chat_model ? [health.local_chat_model] : []),
+        ].filter(Boolean),
+      ),
+    );
+    return names.map((name) => ({ name, parameter_size: "", size_gb: null }));
+  }, [health]);
+
+  const localEmbeddingModels = useMemo(() => {
+    if (health?.embedding_models && health.embedding_models.length > 0) {
+      return health.embedding_models;
+    }
+    const embedHint = /(embed|bge|m3e|gte-|e5-|minilm|rerank)/i;
+    const activeEmb = health?.active_embedding_model || "";
+    const names = (health?.models ?? []).filter(
+      (m) =>
+        embedHint.test(m) ||
+        (activeEmb && m.toLowerCase().split(":")[0] === activeEmb.toLowerCase().split(":")[0]),
+    );
+    return names.map((name) => ({
+      name,
+      parameter_size: "",
+      size_gb: null,
+      is_active:
+        Boolean(activeEmb) &&
+        name.toLowerCase().split(":")[0] === activeEmb.toLowerCase().split(":")[0],
+    }));
+  }, [health]);
+
+  const estimateSpeedHint = (sizeGb?: number | null, paramSize?: string) => {
+    if (typeof sizeGb === "number") {
+      if (sizeGb <= 3.5) return "响应快";
+      if (sizeGb <= 8.5) return "均衡";
+      return "高质量 · 稍慢";
+    }
+    if (paramSize && /([1-4]b)/i.test(paramSize)) return "响应快";
+    return "本机推理";
+  };
+
+  // 按项目分组会话与独立会话
+  const sessionsByProject = useMemo(() => {
+    const map: Record<string, Session[]> = {};
+    for (const s of sessions) {
+      if (s.project_id) {
+        (map[s.project_id] ??= []).push(s);
+      }
+    }
+    return map;
+  }, [sessions]);
+
+  const standaloneSessions = useMemo(
+    () => sessions.filter((s) => !s.project_id),
+    [sessions],
   );
 
-  const visibleSessions = sessionKeyword.trim()
-    ? sessions
-    : sessions.slice(0, 12);
+  const visibleStandalone = sessionKeyword.trim()
+    ? standaloneSessions
+    : standaloneSessions.slice(0, 10);
 
   const startRename = (s: Session) => {
     setEditingId(s.id);
     setEditingTitle(s.title);
+    setMovingSessionId(null);
   };
 
   const commitRename = (id: string) => {
@@ -164,213 +283,425 @@ export function DesktopShell({
     }
   };
 
-  const centerTitle =
-    headerCenterTitle ??
-    (activeNav === "chat"
-      ? sessions.find((s) => s.id === activeSessionId)?.title || "新对话"
-      : PRIMARY_NAV_ITEMS.find((i) => i.key === activeNav)?.label ??
-        (activeNav === "settings" ? "设置" : "联想天禧"));
+  const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
+  const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
 
-  return (
-    <div className="flex h-screen w-screen overflow-hidden bg-canvas text-text-primary">
-      {/* 左侧单层融合侧栏 */}
-      <aside
-        className={`flex shrink-0 flex-col border-r border-border bg-sidebar transition-all duration-200 ${
-          collapsed ? "w-[64px]" : "w-[236px]"
-        }`}
-      >
-        {/* 品牌头部 */}
-        <div className="flex h-[52px] shrink-0 items-center justify-between px-3">
-          <button
-            type="button"
-            onClick={onNewChat}
-            className="flex items-center gap-2.5 overflow-hidden text-left"
-          >
-            <TianxiLogo size="sm" />
-            {!collapsed && (
-              <span className="truncate text-[15px] font-semibold tracking-tight text-text-primary">
-                联想天禧
-              </span>
+  const centerTitle = useMemo(() => {
+    if (headerCenterTitle) return headerCenterTitle;
+    if (activeNav === "project" && activeProject) {
+      return `${activeProject.name} · 工作区`;
+    }
+    if (activeNav === "chat") {
+      if (activeSession?.project_id) {
+        const proj = projects.find((p) => p.id === activeSession.project_id);
+        return proj ? `${proj.name} / ${activeSession.title}` : activeSession.title;
+      }
+      if (activeProject) {
+        return `${activeProject.name} / 新对话`;
+      }
+      return activeSession?.title || "新对话";
+    }
+    const mod = MODULE_NAV_ITEMS.find((i) => i.key === activeNav);
+    if (mod) return mod.label;
+    return activeNav === "settings" ? "设置" : "天禧工作台";
+  }, [activeNav, activeProject, activeSession, headerCenterTitle, projects]);
+
+  const renderSessionRow = (s: Session, nested = false) => {
+    const selected = activeNav === "chat" && activeSessionId === s.id;
+    const isMoving = movingSessionId === s.id;
+
+    return (
+      <div key={s.id} className="relative">
+        <div
+          onClick={() => onSelectSession(s.id)}
+          className={`group flex cursor-pointer items-center justify-between rounded-[7px] px-2 py-1.5 text-[12.5px] transition-colors ${
+            selected
+              ? "bg-canvas font-medium text-text-primary shadow-[0_0_0_0.5px_var(--md-border),0_1px_1px_rgba(0,0,0,0.03)]"
+              : "text-text-secondary hover:bg-surface-hover/80 hover:text-text-primary"
+          } ${nested ? "pl-2.5" : ""}`}
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            {s.pinned ? (
+              <Pin className="h-3 w-3 shrink-0 text-accent" />
+            ) : (
+              <MessageSquare className="h-3 w-3 shrink-0 text-text-muted/70" />
             )}
-          </button>
-          {!collapsed && (
-            <button
-              type="button"
-              onClick={() => setCollapsed(true)}
-              title="收起侧边栏"
-              className="rounded-lg p-1.5 text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary"
+            {editingId === s.id ? (
+              <input
+                autoFocus
+                value={editingTitle}
+                onChange={(e) => setEditingTitle(e.target.value)}
+                onBlur={() => commitRename(s.id)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitRename(s.id);
+                  if (e.key === "Escape") setEditingId(null);
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full rounded border border-accent bg-canvas px-1.5 py-0.5 text-[12px] text-text-primary outline-none"
+              />
+            ) : (
+              <span className="truncate">{s.title}</span>
+            )}
+          </div>
+
+          {editingId !== s.id && (
+            <div
+              className="ml-1 hidden shrink-0 items-center gap-0.5 group-hover:flex"
+              onClick={(e) => e.stopPropagation()}
             >
-              <PanelLeftClose className="h-4 w-4" />
-            </button>
+              {projects.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMovingSessionId(isMoving ? null : s.id)}
+                  title="归属到项目"
+                  className="rounded p-1 text-text-muted hover:bg-surface hover:text-text-primary"
+                >
+                  <FolderInput className="h-3 w-3" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onPinSession(s)}
+                title={s.pinned ? "取消置顶" : "置顶"}
+                className="rounded p-1 text-text-muted hover:bg-surface hover:text-accent"
+              >
+                <Pin className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => startRename(s)}
+                title="重命名"
+                className="rounded p-1 text-text-muted hover:bg-surface hover:text-text-primary"
+              >
+                <Pencil className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onDeleteSession(s.id)}
+                title="删除"
+                className="rounded p-1 text-text-muted hover:bg-surface hover:text-[#dc2626]"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
           )}
         </div>
 
-        {/* 收起态展开按钮 */}
+        {/* 快捷归属项目菜单 */}
+        {isMoving && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="dt-card mt-1 mb-1.5 rounded-[9px] p-1 text-[12px]"
+          >
+            <div className="px-2 py-1 text-[11px] font-medium text-text-muted">
+              移动到项目
+            </div>
+            {s.project_id && (
+              <button
+                type="button"
+                onClick={() => {
+                  onMoveSessionToProject(s.id, null);
+                  setMovingSessionId(null);
+                }}
+                className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1 text-left text-text-secondary hover:bg-surface hover:text-text-primary"
+              >
+                <span>移出项目（独立对话）</span>
+              </button>
+            )}
+            {projects.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => {
+                  onMoveSessionToProject(s.id, p.id);
+                  setMovingSessionId(null);
+                }}
+                className="flex w-full items-center justify-between gap-1.5 rounded-[6px] px-2 py-1 text-left text-text-secondary hover:bg-surface hover:text-text-primary"
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Folder className="h-3 w-3 shrink-0 text-text-muted" />
+                  <span className="truncate">{p.name}</span>
+                </span>
+                {s.project_id === p.id && (
+                  <Check className="h-3 w-3 shrink-0 text-accent" />
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  return (
+    <div className="flex h-screen w-screen overflow-hidden bg-shell text-text-primary">
+      {/* 左侧 Detent 浅灰底壳树状侧栏 */}
+      <aside
+        className={`flex shrink-0 flex-col bg-shell transition-all duration-200 ${
+          collapsed ? "w-[56px]" : "w-[248px]"
+        }`}
+      >
+        {/* 顶部品牌行 */}
+        <div className="flex h-[48px] shrink-0 items-center justify-between px-3">
+          <button
+            type="button"
+            onClick={onNewChat}
+            className="flex items-center gap-2 overflow-hidden text-left"
+          >
+            <TianxiLogo size="xs" />
+            {!collapsed && (
+              <span className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-text-primary">
+                天禧工作台
+              </span>
+            )}
+          </button>
+          {!collapsed ? (
+            <button
+              type="button"
+              onClick={() => setCollapsed(true)}
+              title="收起侧栏"
+              className="rounded-[6px] p-1.5 text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary"
+            >
+              <PanelLeftClose className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+        </div>
+
         {collapsed && (
-          <div className="flex justify-center pb-2">
+          <div className="flex flex-col items-center gap-1.5 px-2 pb-2">
             <button
               type="button"
               onClick={() => setCollapsed(false)}
-              title="展开侧边栏"
-              className="rounded-lg p-2 text-text-secondary transition-colors hover:bg-surface-hover"
+              title="展开侧栏"
+              className="flex h-8 w-8 items-center justify-center rounded-[8px] text-text-secondary transition-colors hover:bg-surface-hover"
             >
               <PanelLeftOpen className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onNewChat}
+              title="新对话"
+              className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-primary text-primary-ink transition-colors hover:bg-primary-hover"
+            >
+              <SquarePen className="h-3.5 w-3.5" />
             </button>
           </div>
         )}
 
-        {/* 搜索对话输入框 */}
+        {/* 主操作：新对话（New Task）+ 搜索 */}
         {!collapsed && (
-          <div className="px-3 pb-2.5">
-            <div className="relative flex items-center">
-              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-text-muted" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={sessionKeyword}
-                onChange={(e) => onSessionKeywordChange(e.target.value)}
-                placeholder="搜索对话"
-                className="w-full rounded-lg border border-border/80 bg-canvas py-1.5 pl-8 pr-11 text-xs text-text-primary outline-none transition-colors placeholder:text-text-muted focus:border-accent/60"
-              />
-              {sessionKeyword ? (
-                <button
-                  type="button"
-                  onClick={() => onSessionKeywordChange("")}
-                  className="absolute right-2 rounded p-0.5 text-text-muted hover:text-text-primary"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              ) : (
-                <span className="pointer-events-none absolute right-2 rounded border border-border/80 bg-sidebar px-1 py-0.5 text-[10px] text-text-muted">
-                  Ctrl K
-                </span>
-              )}
-            </div>
+          <div className="space-y-2 px-3 pb-2.5">
+            <button
+              type="button"
+              onClick={onNewChat}
+              className="flex h-8 w-full items-center justify-center gap-1.5 rounded-[8px] bg-primary px-3 text-[12.5px] font-medium text-primary-ink shadow-[0_1px_2px_rgba(0,0,0,0.12)] transition-all hover:bg-primary-hover active:scale-[0.985]"
+            >
+              <SquarePen className="h-3.5 w-3.5" />
+              <span>新对话</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="flex h-7.5 w-full items-center justify-between rounded-[7px] border border-border bg-canvas/80 px-2.5 text-[12px] text-text-muted transition-colors hover:border-text-muted/40 hover:bg-canvas hover:text-text-primary"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <Search className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">命令面板 · 搜对话/模型</span>
+              </span>
+              <span className="shrink-0 rounded border border-border bg-shell px-1 py-0.5 text-[10px] leading-none text-text-muted">
+                Ctrl K
+              </span>
+            </button>
           </div>
         )}
 
-        {/* 5 项精简导航 */}
-        <nav className="shrink-0 space-y-0.5 px-2.5">
-          {PRIMARY_NAV_ITEMS.map((item) => {
+        {/* 紧凑功能模块区 */}
+        <nav className="shrink-0 space-y-0.5 px-2">
+          {MODULE_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const isNewChatBtn = item.key === "chat";
-            const active = isNewChatBtn
-              ? activeNav === "chat" && activeSessionId === null
-              : activeNav === item.key;
-
+            const active = activeNav === item.key;
             return (
               <button
                 key={item.key}
                 type="button"
-                onClick={() => {
-                  if (isNewChatBtn) {
-                    onNewChat();
-                  } else {
-                    onSelectNav(item.key);
-                  }
-                }}
+                onClick={() => onSelectNav(item.key)}
                 title={collapsed ? item.label : undefined}
-                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13.5px] font-medium transition-colors ${
+                className={`flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[13px] transition-colors ${
                   active
-                    ? "bg-accent-soft text-accent"
-                    : "text-text-secondary hover:bg-surface-hover hover:text-text-primary"
+                    ? "bg-canvas font-medium text-text-primary shadow-[0_0_0_0.5px_var(--md-border),0_1px_1px_rgba(0,0,0,0.03)]"
+                    : "text-text-secondary hover:bg-surface-hover/80 hover:text-text-primary"
                 } ${collapsed ? "justify-center px-0" : ""}`}
               >
-                <Icon className="h-[17px] w-[17px] shrink-0" />
+                <Icon className="h-[15px] w-[15px] shrink-0 text-text-muted" />
                 {!collapsed && <span className="truncate">{item.label}</span>}
               </button>
             );
           })}
         </nav>
 
-        {/* 最近对话列表（内嵌在侧栏下半部） */}
+        {/* 中部滚动区：Projects 项目树 + 独立对话 */}
         {!collapsed ? (
-          <div className="mt-4 flex min-h-0 flex-1 flex-col overflow-hidden border-t border-border/60 pt-3">
-            <div className="flex items-center justify-between px-4 pb-1.5">
-              <span className="text-[11px] font-medium text-text-muted">
-                最近对话
-              </span>
-              {sessions.length > 0 && (
-                <span className="text-[11px] text-text-muted">
-                  {sessions.length}
+          <div className="mt-3 flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-2">
+            {/* Projects 区块 */}
+            <div className="mb-3">
+              <div className="flex items-center justify-between px-2 py-1">
+                <span className="text-[11px] font-medium tracking-[0.01em] text-text-muted">
+                  项目 · Projects
                 </span>
+                <button
+                  type="button"
+                  onClick={onOpenCreateProject}
+                  title="新建项目工作区（绑定本地文件夹）"
+                  className="rounded-[5px] p-1 text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {projects.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={onOpenCreateProject}
+                  className="mt-0.5 flex w-full items-center gap-2 rounded-[7px] border border-dashed border-border px-2.5 py-2 text-left text-[12px] text-text-muted transition-colors hover:border-text-muted/50 hover:bg-canvas/50 hover:text-text-primary"
+                >
+                  <FolderPlus className="h-3.5 w-3.5 shrink-0" />
+                  <span>绑定本地文件夹创建项目</span>
+                </button>
+              ) : (
+                <div className="space-y-0.5">
+                  {projects.map((p) => {
+                    const projSessions = sessionsByProject[p.id] ?? [];
+                    const isExpanded =
+                      expandedProjects[p.id] ??
+                      (projSessions.length > 0 || activeProjectId === p.id);
+                    const isSelected =
+                      activeNav === "project" && activeProjectId === p.id;
+
+                    return (
+                      <div key={p.id}>
+                        <div
+                          onClick={() => onSelectProject(p.id)}
+                          className={`group flex cursor-pointer items-center justify-between rounded-[7px] px-1.5 py-1.5 text-[12.5px] transition-colors ${
+                            isSelected
+                              ? "bg-canvas font-medium text-text-primary shadow-[0_0_0_0.5px_var(--md-border),0_1px_1px_rgba(0,0,0,0.03)]"
+                              : "text-text-secondary hover:bg-surface-hover/80 hover:text-text-primary"
+                          }`}
+                        >
+                          <div className="flex min-w-0 flex-1 items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setExpandedProjects((prev) => ({
+                                  ...prev,
+                                  [p.id]: !isExpanded,
+                                }));
+                              }}
+                              className="rounded p-0.5 text-text-muted hover:text-text-primary"
+                            >
+                              {isExpanded ? (
+                                <ChevronDown className="h-3 w-3" />
+                              ) : (
+                                <ChevronRight className="h-3 w-3" />
+                              )}
+                            </button>
+                            <Folder className="h-3.5 w-3.5 shrink-0 text-text-muted" />
+                            <span className="truncate font-medium">
+                              {p.name}
+                            </span>
+                          </div>
+
+                          <div className="ml-1 flex shrink-0 items-center gap-0.5">
+                            <span className="tnum px-1 text-[11px] text-text-muted group-hover:hidden">
+                              {p.doc_count}
+                            </span>
+                            <div
+                              className="hidden items-center gap-0.5 group-hover:flex"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setExpandedProjects((prev) => ({
+                                    ...prev,
+                                    [p.id]: true,
+                                  }));
+                                  onNewChatInProject(p.id);
+                                }}
+                                title="在此项目下新建对话"
+                                className="rounded p-1 text-text-muted hover:bg-surface hover:text-text-primary"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteProject(p)}
+                                title="删除项目（保留历史对话）"
+                                className="rounded p-1 text-text-muted hover:bg-surface hover:text-[#dc2626]"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* 归属该项目的嵌套对话列表 */}
+                        {isExpanded && (
+                          <div className="ml-3.5 mt-0.5 space-y-0.5 border-l border-border pl-1.5">
+                            {projSessions.length === 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => onNewChatInProject(p.id)}
+                                className="flex w-full items-center gap-1.5 rounded-[6px] px-2 py-1 text-[11.5px] text-text-muted transition-colors hover:bg-surface-hover/70 hover:text-text-primary"
+                              >
+                                <Plus className="h-3 w-3" />
+                                <span>新建项目对话</span>
+                              </button>
+                            ) : (
+                              projSessions.map((s) => renderSessionRow(s, true))
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
 
-            <div className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
-              {visibleSessions.length === 0 ? (
-                <div className="px-3 py-6 text-center text-xs text-text-muted">
-                  {sessionKeyword.trim() ? "未找到匹配会话" : "暂无历史对话"}
+            {/* 独立对话区块 */}
+            <div className="border-t border-border/70 pt-2.5">
+              <div className="flex items-center justify-between px-2 py-1">
+                <span className="text-[11px] font-medium tracking-[0.01em] text-text-muted">
+                  独立对话
+                </span>
+                {standaloneSessions.length > 0 && (
+                  <span className="tnum text-[11px] text-text-muted">
+                    {standaloneSessions.length}
+                  </span>
+                )}
+              </div>
+
+              {visibleStandalone.length === 0 ? (
+                <div className="px-2 py-4 text-center text-[11.5px] text-text-muted">
+                  {sessionKeyword.trim() ? "无匹配会话" : "暂无独立对话"}
                 </div>
               ) : (
-                visibleSessions.map((s) => {
-                  const selected =
-                    activeNav === "chat" && activeSessionId === s.id;
-                  return (
-                    <div
-                      key={s.id}
-                      onClick={() => onSelectSession(s.id)}
-                      className={`group flex cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
-                        selected
-                          ? "bg-surface-hover font-medium text-text-primary"
-                          : "text-text-secondary hover:bg-surface-hover/70"
-                      }`}
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                        {s.pinned && (
-                          <Pin className="h-3 w-3 shrink-0 text-accent" />
-                        )}
-                        {editingId === s.id ? (
-                          <input
-                            autoFocus
-                            value={editingTitle}
-                            onChange={(e) => setEditingTitle(e.target.value)}
-                            onBlur={() => commitRename(s.id)}
-                            onKeyDown={(e) =>
-                              e.key === "Enter" && commitRename(s.id)
-                            }
-                            onClick={(e) => e.stopPropagation()}
-                            className="w-full rounded border border-accent bg-canvas px-1.5 py-0.5 text-xs text-text-primary outline-none"
-                          />
-                        ) : (
-                          <span className="truncate">{s.title}</span>
-                        )}
-                      </div>
+                <div className="space-y-0.5">
+                  {visibleStandalone.map((s) => renderSessionRow(s, false))}
+                </div>
+              )}
 
-                      {editingId !== s.id && (
-                        <div
-                          className="ml-1 hidden shrink-0 items-center gap-0.5 group-hover:flex"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => onPinSession(s)}
-                            title={s.pinned ? "取消置顶" : "置顶"}
-                            className="rounded p-1 text-text-muted hover:bg-canvas hover:text-accent"
-                          >
-                            <Pin className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => startRename(s)}
-                            title="重命名"
-                            className="rounded p-1 text-text-muted hover:bg-canvas hover:text-text-primary"
-                          >
-                            <Pencil className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onDeleteSession(s.id)}
-                            title="删除"
-                            className="rounded p-1 text-text-muted hover:bg-canvas hover:text-[#dc2626]"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })
+              {standaloneSessions.length > 10 && !sessionKeyword.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setHistoryModalOpen(true)}
+                  className="mt-1 flex w-full items-center justify-center gap-1 rounded-[7px] py-1.5 text-[11.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary"
+                >
+                  <History className="h-3 w-3" />
+                  <span>查看全部历史（{sessions.length}）</span>
+                </button>
               )}
             </div>
           </div>
@@ -378,78 +709,95 @@ export function DesktopShell({
           <div className="flex-1" />
         )}
 
-        {/* 底部全部历史 + 设置入口 */}
-        <div className="shrink-0 border-t border-border/70 px-2.5 py-2 space-y-0.5">
-          {!collapsed && sessions.length > 12 && (
-            <button
-              type="button"
-              onClick={() => setShowAllHistory(true)}
-              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs text-text-muted transition-colors hover:bg-surface-hover hover:text-text-primary"
-            >
-              <span className="flex items-center gap-2">
-                <History className="h-3.5 w-3.5" />
-                <span>全部历史</span>
-              </span>
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          )}
+        {/* 底部固定区：主题切换 + 设置 */}
+        <div className="shrink-0 space-y-0.5 border-t border-border/70 p-2">
+          <button
+            type="button"
+            onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+            title={theme === "light" ? "切换深色模式" : "切换浅色模式"}
+            className={`flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12.5px] text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary ${
+              collapsed ? "justify-center px-0" : ""
+            }`}
+          >
+            {theme === "light" ? (
+              <Moon className="h-[15px] w-[15px] shrink-0 text-text-muted" />
+            ) : (
+              <Sun className="h-[15px] w-[15px] shrink-0 text-text-muted" />
+            )}
+            {!collapsed && (
+              <span>{theme === "light" ? "深色模式" : "浅色模式"}</span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => onSelectNav("settings")}
             title={collapsed ? "设置" : undefined}
-            className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium transition-colors ${
+            className={`flex w-full items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-[12.5px] transition-colors ${
               activeNav === "settings"
-                ? "bg-accent-soft text-accent"
+                ? "bg-canvas font-medium text-text-primary shadow-[0_0_0_0.5px_var(--md-border)]"
                 : "text-text-secondary hover:bg-surface-hover hover:text-text-primary"
             } ${collapsed ? "justify-center px-0" : ""}`}
           >
-            <Settings className="h-[16px] w-[16px] shrink-0" />
+            <Settings className="h-[15px] w-[15px] shrink-0 text-text-muted" />
             {!collapsed && <span>设置</span>}
           </button>
         </div>
       </aside>
 
-      {/* 右侧主区域 */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        {/* 极简顶栏：左端云模型切换 + 中间标题 + 右侧拓展区 */}
-        <header className="relative flex h-[52px] shrink-0 items-center justify-between border-b border-border/80 bg-canvas px-4">
-          {/* 左上角：端云模型一键切换下拉器 */}
-          <div className="relative z-20" ref={modelDropdownRef}>
-            <button
-              type="button"
-              disabled={switchingModel}
-              onClick={() => setModelMenuOpen((v) => !v)}
-              className="flex items-center gap-2 rounded-xl border border-transparent px-2.5 py-1.5 text-[13.5px] font-medium text-text-primary transition-colors hover:border-border hover:bg-surface disabled:opacity-60"
-            >
-              <span className="max-w-[200px] truncate">{activeModelName}</span>
-              <ChevronDown className="h-3.5 w-3.5 text-text-muted" />
-              <span
-                className={`rounded-md px-1.5 py-0.5 text-[11px] font-medium ${
-                  isCloudMode
-                    ? "bg-[#fef3c7] text-[#b45309]"
-                    : ollamaOnline
-                      ? "bg-[#ecfdf5] text-[#15803d]"
-                      : "bg-[#fef2f2] text-[#b91c1c]"
-                }`}
+      {/* 右侧悬浮圆角白底主画布（Detent Leaf） */}
+      <div className="flex min-w-0 flex-1 py-2 pr-2 pl-0.5">
+        <div className="dt-leaf flex h-full w-full min-w-0 flex-col overflow-hidden rounded-[14px]">
+          {/* 顶部极简导航条（唯一模型选择入口） */}
+          <header className="flex h-[46px] shrink-0 items-center justify-between border-b border-border px-4">
+            {/* 左：全局唯一端云模型切换器（区分对话模型与不可选向量模型） */}
+            <div ref={modelDropdownRef} className="relative">
+              <button
+                type="button"
+                disabled={switchingModel}
+                onClick={() => setModelMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-[8px] border border-border bg-canvas px-2.5 py-1 text-[12px] font-medium text-text-primary transition-colors hover:bg-surface disabled:opacity-60"
               >
-                {isCloudMode ? "云端" : ollamaOnline ? "本机" : "未连接"}
-              </span>
-            </button>
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    isCloudMode
+                      ? "bg-[#d97706]"
+                      : ollamaOnline
+                        ? "bg-[#16a34a]"
+                        : "bg-[#dc2626]"
+                  }`}
+                />
+                <span className="max-w-[180px] truncate">
+                  {switchingModel
+                    ? "正在切换模型…"
+                    : isCloudMode
+                      ? `云端 · ${health?.cloud_model || activeModelName}`
+                      : `本机 · ${activeModelName}`}
+                </span>
+                <span
+                  className={`hidden rounded px-1.5 py-0.5 text-[10px] sm:inline ${
+                    isCloudMode
+                      ? "bg-[#fffbeb] text-[#b45309] dark:bg-amber-950/50 dark:text-amber-300"
+                      : "bg-surface text-text-muted"
+                  }`}
+                >
+                  {isCloudMode ? "联网外发" : "离线隐私"}
+                </span>
+                <ChevronDown className="h-3 w-3 text-text-muted" />
+              </button>
 
-            {modelMenuOpen && (
-              <div className="absolute left-0 top-full mt-1.5 w-[290px] overflow-hidden rounded-2xl border border-border bg-canvas shadow-lg">
-                {/* 本机模型分组 */}
-                <div className="border-b border-border/70 p-2">
-                  <div className="flex items-center justify-between px-2 py-1 text-[11px] font-medium text-text-muted">
-                    <span className="flex items-center gap-1.5">
-                      <Cpu className="h-3.5 w-3.5 text-[#16a34a]" />
-                      本机推理（Ollama · 数据不出本机）
+              {modelMenuOpen && (
+                <div className="dt-card absolute left-0 top-full z-40 mt-1.5 w-[336px] rounded-[12px] p-1.5">
+                  {/* 分组 1：本机对话模型 */}
+                  <div className="flex items-center justify-between px-2 py-1">
+                    <span className="text-[11px] font-medium text-text-muted">
+                      本机对话模型 · 完全离线
                     </span>
                     <button
                       type="button"
                       onClick={onRefreshHealth}
-                      title="刷新模型列表"
-                      className="rounded p-0.5 hover:bg-surface hover:text-text-primary"
+                      title="刷新本机 Ollama 模型列表"
+                      className="rounded p-1 text-text-muted hover:bg-surface hover:text-text-primary"
                     >
                       <RefreshCw
                         className={`h-3 w-3 ${loadingHealth ? "animate-spin" : ""}`}
@@ -457,36 +805,52 @@ export function DesktopShell({
                     </button>
                   </div>
 
-                  {localModels.length === 0 ? (
-                    <div className="px-2 py-2 text-xs text-text-muted">
-                      {ollamaOnline
-                        ? "未发现本地模型，请先运行 ollama pull"
-                        : "未检测到 Ollama 服务"}
+                  {localChatModels.length === 0 ? (
+                    <div className="px-2 py-2 text-[11.5px] text-text-muted">
+                      未检测到本机对话模型，请先启动 Ollama 并拉取模型
                     </div>
                   ) : (
-                    <div className="mt-0.5 max-h-44 space-y-0.5 overflow-y-auto">
-                      {localModels.map((modelName) => {
-                        const isCurrent =
-                          !isCloudMode && activeModelName === modelName;
+                    <div className="max-h-48 space-y-0.5 overflow-y-auto">
+                      {localChatModels.map((m) => {
+                        const selected = !isCloudMode && activeModelName === m.name;
+                        const speedHint = estimateSpeedHint(m.size_gb, m.parameter_size);
                         return (
                           <button
-                            key={modelName}
+                            key={m.name}
                             type="button"
                             onClick={async () => {
                               setModelMenuOpen(false);
                               await onSwitchModel({
                                 model_mode: "local",
-                                chat_model: modelName,
+                                chat_model: m.name,
                               });
                             }}
-                            className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition-colors ${
-                              isCurrent
-                                ? "bg-accent-soft font-medium text-accent"
-                                : "text-text-primary hover:bg-surface"
+                            className={`flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 text-left transition-colors ${
+                              selected
+                                ? "bg-surface text-text-primary"
+                                : "text-text-secondary hover:bg-surface/70 hover:text-text-primary"
                             }`}
                           >
-                            <span className="truncate">{modelName}</span>
-                            {isCurrent && (
+                            <div className="flex min-w-0 flex-1 items-start gap-2">
+                              <Cpu className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#16a34a]" />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate text-[12.5px] font-medium text-text-primary">
+                                    {m.name}
+                                  </span>
+                                  {m.parameter_size && (
+                                    <span className="shrink-0 rounded bg-canvas px-1 py-0.2 text-[10px] text-text-muted ring-1 ring-border">
+                                      {m.parameter_size}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="mt-0.5 text-[11px] text-text-muted">
+                                  本机离线 · {speedHint}
+                                  {typeof m.size_gb === "number" ? ` · ${m.size_gb} GB` : ""}
+                                </div>
+                              </div>
+                            </div>
+                            {selected && (
                               <Check className="h-3.5 w-3.5 shrink-0 text-accent" />
                             )}
                           </button>
@@ -494,15 +858,13 @@ export function DesktopShell({
                       })}
                     </div>
                   )}
-                </div>
 
-                {/* 云端模型分组 */}
-                <div className="p-2">
-                  <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium text-text-muted">
-                    <Cloud className="h-3.5 w-3.5 text-[#d97706]" />
-                    云端推理（发送前可确认范围）
+                  <div className="my-1.5 border-t border-border" />
+
+                  {/* 分组 2：云端对话模型 */}
+                  <div className="px-2 py-1 text-[11px] font-medium text-text-muted">
+                    云端对话模型 · 附件外发前确认
                   </div>
-
                   {cloudModelConfigured ? (
                     <button
                       type="button"
@@ -510,21 +872,22 @@ export function DesktopShell({
                         setModelMenuOpen(false);
                         await onSwitchModel({ model_mode: "cloud" });
                       }}
-                      className={`mt-0.5 flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition-colors ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-2 text-left transition-colors ${
                         isCloudMode
-                          ? "bg-accent-soft font-medium text-accent"
-                          : "text-text-primary hover:bg-surface"
+                          ? "bg-surface text-text-primary"
+                          : "text-text-secondary hover:bg-surface/70 hover:text-text-primary"
                       }`}
                     >
-                      <div className="min-w-0">
-                        <div className="truncate font-medium">
-                          {health?.cloud_model}
-                        </div>
-                        {health?.cloud_base_url && (
-                          <div className="truncate text-[10.5px] text-text-muted">
-                            {health.cloud_base_url}
+                      <div className="flex min-w-0 flex-1 items-start gap-2">
+                        <Cloud className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d97706]" />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[12.5px] font-medium text-text-primary">
+                            {health?.cloud_model}
                           </div>
-                        )}
+                          <div className="mt-0.5 text-[11px] text-text-muted">
+                            云端 API · 长文与复杂推理强 · 附件外发前弹窗确认
+                          </div>
+                        </div>
                       </div>
                       {isCloudMode && (
                         <Check className="h-3.5 w-3.5 shrink-0 text-accent" />
@@ -537,96 +900,144 @@ export function DesktopShell({
                         setModelMenuOpen(false);
                         onSelectNav("settings");
                       }}
-                      className="mt-0.5 flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs text-accent hover:bg-accent-soft"
+                      className="flex w-full items-center justify-between rounded-[8px] px-2.5 py-2 text-left text-[12px] text-text-muted transition-colors hover:bg-surface hover:text-text-primary"
                     >
-                      <span>去设置中配置云端模型 API</span>
-                      <ChevronRight className="h-3.5 w-3.5" />
+                      <span>未配置云端 API，前往设置 →</span>
                     </button>
                   )}
+
+                  {/* 分组 3：向量模型（只读展示，不可选为对话模型） */}
+                  {localEmbeddingModels.length > 0 && (
+                    <>
+                      <div className="my-1.5 border-t border-border" />
+                      <div className="px-2 py-1 text-[11px] font-medium text-text-muted">
+                        向量模型 · 知识库索引专用（不可用于对话）
+                      </div>
+                      <div className="space-y-0.5">
+                        {localEmbeddingModels.map((em) => (
+                          <div
+                            key={em.name}
+                            aria-disabled="true"
+                            className="flex cursor-not-allowed items-center justify-between gap-2 rounded-[7px] px-2.5 py-1.5 opacity-60"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[12px] text-text-secondary">
+                                {em.name}
+                              </div>
+                              <div className="text-[10.5px] text-text-muted">
+                                本机文档切片向量化
+                                {typeof em.size_gb === "number" ? ` · ${em.size_gb} GB` : ""}
+                              </div>
+                            </div>
+                            <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[10px] text-text-muted">
+                              {em.is_active ? "当前索引" : "向量专用"}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
+              )}
+            </div>
 
-                {/* 底部更多配置 */}
-                <div className="flex items-center justify-between border-t border-border/70 bg-sidebar px-3 py-2 text-[11.5px]">
-                  <span className="text-text-muted">
-                    {ollamaOnline ? "本机 Ollama 在线" : "本机 Ollama 离线"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setModelMenuOpen(false);
-                      onSelectNav("settings");
-                    }}
-                    className="font-medium text-accent hover:underline"
-                  >
-                    模型设置
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
+            {/* 中：静默页面/面包屑标题 */}
+            <div className="mx-4 min-w-0 truncate text-[12.5px] font-medium text-text-secondary">
+              {centerTitle}
+            </div>
 
-          {/* 中央会话/页面标题 */}
-          <div className="pointer-events-none absolute left-1/2 max-w-[38%] -translate-x-1/2 truncate text-[13px] font-medium text-text-secondary">
-            {centerTitle}
-          </div>
+            {/* 右：扩展位（移除重复隐私徽章，保持顶栏克制） */}
+            <div className="flex min-w-[24px] shrink-0 items-center justify-end gap-2">
+              {headerRight}
+            </div>
+          </header>
 
-          {/* 右侧插槽 */}
-          <div className="flex items-center gap-2">{headerRight}</div>
-        </header>
-
-        {/* 主画布 */}
-        <main className="min-h-0 flex-1 overflow-hidden bg-canvas">
-          {children}
-        </main>
+          {/* 主视图内容区 */}
+          <main className="min-h-0 flex-1 overflow-hidden">{children}</main>
+        </div>
       </div>
 
-      {/* 全部历史弹窗 */}
-      {showAllHistory && (
+          {/* 全部历史会话弹窗 */}
+      {historyModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 p-4 backdrop-blur-[1px]"
-          onClick={() => setShowAllHistory(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
+          onClick={() => setHistoryModalOpen(false)}
         >
           <div
-            className="flex max-h-[75vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-border bg-canvas shadow-xl"
+            className="dt-card flex max-h-[75vh] w-full max-w-[520px] flex-col overflow-hidden rounded-[16px]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-              <div className="text-sm font-semibold text-text-primary">
+              <h3 className="text-[14px] font-medium text-text-primary">
                 全部历史对话（{sessions.length}）
-              </div>
+              </h3>
               <button
                 type="button"
-                onClick={() => setShowAllHistory(false)}
-                className="rounded-lg p-1 text-text-muted hover:bg-surface hover:text-text-primary"
+                onClick={() => setHistoryModalOpen(false)}
+                className="rounded-md p-1 text-text-muted hover:bg-surface hover:text-text-primary"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="flex-1 divide-y divide-border/60 overflow-y-auto px-3 py-2">
-              {sessions.map((s) => (
-                <div
-                  key={s.id}
-                  onClick={() => {
-                    onSelectSession(s.id);
-                    setShowAllHistory(false);
-                  }}
-                  className="flex cursor-pointer items-center justify-between rounded-xl px-3 py-2.5 text-sm hover:bg-surface"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    {s.pinned && <Pin className="h-3.5 w-3.5 text-accent" />}
-                    <span className="truncate font-medium text-text-primary">
-                      {s.title}
+            <div className="flex-1 space-y-1 overflow-y-auto p-3">
+              {sessions.map((s) => {
+                const proj = s.project_id
+                  ? projects.find((p) => p.id === s.project_id)
+                  : null;
+                return (
+                  <div
+                    key={s.id}
+                    onClick={() => {
+                      onSelectSession(s.id);
+                      setHistoryModalOpen(false);
+                    }}
+                    className="flex cursor-pointer items-center justify-between rounded-[8px] px-3 py-2 text-[13px] transition-colors hover:bg-surface"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      {s.pinned && <Pin className="h-3 w-3 text-accent" />}
+                      <span className="truncate font-medium text-text-primary">
+                        {s.title}
+                      </span>
+                      {proj && (
+                        <span className="shrink-0 rounded bg-surface px-1.5 py-0.5 text-[10.5px] text-text-muted">
+                          {proj.name}
+                        </span>
+                      )}
+                    </div>
+                    <span className="tnum ml-3 shrink-0 text-[11px] text-text-muted">
+                      {new Date(s.updated_at).toLocaleDateString()}
                     </span>
                   </div>
-                  <span className="ml-3 shrink-0 text-xs text-text-muted">
-                    {new Date(s.updated_at).toLocaleDateString()}
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
       )}
+
+      {/* Ctrl K 全局命令面板 */}
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+        projects={projects}
+        sessions={sessions}
+        health={health}
+        onNewChat={onNewChat}
+        onOpenCreateProject={onOpenCreateProject}
+        onSelectNav={onSelectNav}
+        onSelectProject={onSelectProject}
+        onSelectSession={onSelectSession}
+        onSwitchModel={onSwitchModel}
+        onQuickAction={(act) => {
+          if (onQuickAction) {
+            onQuickAction(act);
+          } else {
+            onSelectNav(act === "device" ? "connections" : act === "creation" || act === "meeting" ? "results" : act);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -8,6 +8,11 @@ const PAGE_META: Record<NavKey, { title: string; phase: string; desc: string }> 
     phase: "已就绪",
     desc: "持久化多轮会话、SSE 流式 Markdown 渲染、引用原文定位与端云模型一键切换。",
   },
+  project: {
+    title: "项目工作区",
+    phase: "已就绪",
+    desc: "绑定本地文件夹并增量索引文档，项目内对话自动共享工作区上下文。",
+  },
   kb: {
     title: "我的资料",
     phase: "已就绪",

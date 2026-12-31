@@ -1,3 +1,11 @@
+export interface LocalModelInfo {
+  name: string;
+  parameter_size?: string;
+  family?: string;
+  size_gb?: number | null;
+  is_active?: boolean;
+}
+
 export interface HealthStatus {
   status: string;
   ollama_connected: boolean;
@@ -9,6 +17,8 @@ export interface HealthStatus {
   cloud_model?: string;
   cloud_base_url?: string;
   models: string[];
+  chat_models?: LocalModelInfo[];
+  embedding_models?: LocalModelInfo[];
   ollama_error: string | null;
 }
 

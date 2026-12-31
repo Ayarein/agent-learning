@@ -86,6 +86,25 @@ export async function listDocuments(kbId: string): Promise<KBDocument[]> {
   return data.documents ?? [];
 }
 
+export type UploadStage =
+  | "queued"
+  | "uploading"
+  | "parsing"
+  | "embedding"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export interface UploadStreamEvent {
+  stage: UploadStage;
+  percent: number;
+  message?: string;
+  chunk_count?: number;
+  doc_id?: string;
+  error?: string;
+  document?: KBDocument;
+}
+
 export async function uploadDocument(kbId: string, file: File): Promise<KBDocument> {
   const formData = new FormData();
   formData.append("file", file);
@@ -95,6 +114,51 @@ export async function uploadDocument(kbId: string, file: File): Promise<KBDocume
   });
   if (!resp.ok) throw new Error(await readError(resp));
   return resp.json();
+}
+
+export async function uploadDocumentStream(
+  kbId: string,
+  file: File,
+  onEvent: (event: UploadStreamEvent) => void,
+  signal?: AbortSignal,
+): Promise<KBDocument | null> {
+  const formData = new FormData();
+  formData.append("file", file);
+  const resp = await fetch(`/api/kbs/${kbId}/documents/stream`, {
+    method: "POST",
+    body: formData,
+    signal,
+  });
+  if (!resp.ok || !resp.body) {
+    throw new Error(await readError(resp));
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+  let finalDoc: KBDocument | null = null;
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const frames = buffer.split("\n\n");
+    buffer = frames.pop() ?? "";
+    for (const frame of frames) {
+      const line = frame.split("\n").find((l) => l.startsWith("data: "));
+      if (!line) continue;
+      const raw = line.slice(6).trim();
+      if (!raw) continue;
+      try {
+        const evt = JSON.parse(raw) as UploadStreamEvent;
+        if (evt.document) finalDoc = evt.document;
+        onEvent(evt);
+      } catch {
+        // ignore malformed frame
+      }
+    }
+  }
+  return finalDoc;
 }
 
 export async function deleteDocument(kbId: string, docId: string): Promise<void> {
