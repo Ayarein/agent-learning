@@ -1,18 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Activity,
+  LayoutGroup,
+  motion,
+  useMotionValue,
+  useReducedMotion,
+  useSpring,
+  useTransform,
+} from "motion/react";
+import {
   AlertTriangle,
   Battery,
   BatteryCharging,
   Check,
-  CheckCircle2,
   Clock,
   Copy,
   Cpu,
   HardDrive,
   MemoryStick,
   RefreshCw,
-  ShieldAlert,
   Sparkles,
   Square,
 } from "lucide-react";
@@ -43,9 +48,175 @@ function formatSecsLeft(secs: number | null): string {
 }
 
 function barColor(percent: number): string {
-  if (percent >= 90) return "var(--md-error, #D93025)";
-  if (percent >= 75) return "var(--md-warning, #F9AB00)";
-  return "var(--md-accent, #1A73E8)";
+  if (percent >= 90) return "var(--md-error, #dc2626)";
+  if (percent >= 75) return "var(--md-warning, #d97706)";
+  return "var(--md-accent, #2563eb)";
+}
+
+/** 弹簧滚动数字（支持小数与后缀，避免 5 秒刷新硬跳） */
+function AnimatedNumber({
+  value,
+  decimals = 1,
+  suffix = "",
+  className = "",
+}: {
+  value: number;
+  decimals?: number;
+  suffix?: string;
+  className?: string;
+}) {
+  const reduce = useReducedMotion();
+  const mv = useMotionValue(value);
+  const spring = useSpring(mv, { stiffness: 170, damping: 24, mass: 0.7 });
+  const text = useTransform(spring, (v) => `${v.toFixed(decimals)}${suffix}`);
+
+  useEffect(() => {
+    if (reduce) {
+      mv.jump(value);
+    } else {
+      mv.set(value);
+    }
+  }, [mv, reduce, value]);
+
+  if (reduce) {
+    return <span className={`tnum ${className}`}>{value.toFixed(decimals)}{suffix}</span>;
+  }
+  return <motion.span className={`tnum ${className}`}>{text}</motion.span>;
+}
+
+/** 平滑滑动进度条 */
+function SmoothBar({
+  percent,
+  color,
+  heightClass = "h-1.5",
+}: {
+  percent: number;
+  color: string;
+  heightClass?: string;
+}) {
+  const reduce = useReducedMotion();
+  const clamped = Math.max(0, Math.min(100, percent));
+  return (
+    <div className={`w-full overflow-hidden rounded-full bg-surface ${heightClass}`}>
+      <motion.div
+        initial={false}
+        animate={{ width: `${clamped}%`, backgroundColor: color }}
+        transition={
+          reduce
+            ? { duration: 0 }
+            : { type: "spring", stiffness: 180, damping: 26, mass: 0.8 }
+        }
+        className="h-full rounded-full"
+      />
+    </div>
+  );
+}
+
+/** 健康评分圆环动画 */
+function HealthScoreRing({
+  score,
+  color,
+}: {
+  score: number;
+  color: string;
+}) {
+  const reduce = useReducedMotion();
+  const size = 44;
+  const stroke = 3.5;
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  const clamped = Math.max(0, Math.min(100, score));
+  const targetOffset = c * (1 - clamped / 100);
+
+  return (
+    <div className="relative grid size-[44px] shrink-0 place-items-center">
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke="var(--md-border)"
+          strokeWidth={stroke}
+        />
+        <motion.circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          fill="none"
+          stroke={color}
+          strokeWidth={stroke}
+          strokeLinecap="round"
+          strokeDasharray={c}
+          initial={reduce ? { strokeDashoffset: targetOffset } : { strokeDashoffset: c }}
+          animate={{ strokeDashoffset: targetOffset }}
+          transition={
+            reduce
+              ? { duration: 0 }
+              : { type: "spring", stiffness: 120, damping: 22 }
+          }
+        />
+      </svg>
+      <span className="absolute text-[12px] font-semibold text-text-primary">
+        <AnimatedNumber value={clamped} decimals={0} />
+      </span>
+    </div>
+  );
+}
+
+/** 与真实布局等高的骨架屏 */
+function DeviceSkeleton() {
+  return (
+    <div className="mx-auto max-w-6xl animate-pulse space-y-5 p-6">
+      <div className="flex items-center justify-between rounded-2xl border border-border bg-surface/50 px-5 py-4">
+        <div className="flex items-center gap-3.5">
+          <div className="size-11 rounded-full bg-surface-hover" />
+          <div className="space-y-2">
+            <div className="h-4 w-32 rounded bg-surface-hover" />
+            <div className="h-3 w-44 rounded bg-surface" />
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="h-8 w-28 rounded-full bg-surface-hover" />
+          <div className="h-8 w-24 rounded-[8px] bg-surface-hover" />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+        {[0, 1, 2, 3].map((i) => (
+          <div key={i} className="dt-card rounded-2xl p-4">
+            <div className="flex items-center justify-between">
+              <div className="h-3.5 w-20 rounded bg-surface-hover" />
+              <div className="h-6 w-14 rounded bg-surface-hover" />
+            </div>
+            <div className="mt-4 h-2 w-full rounded-full bg-surface" />
+            <div className="mt-3 flex justify-between">
+              <div className="h-3 w-24 rounded bg-surface" />
+              <div className="h-3 w-14 rounded bg-surface" />
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
+        <div className="dt-card rounded-2xl p-5 lg:col-span-3">
+          <div className="mb-4 flex items-center justify-between">
+            <div className="h-4 w-28 rounded bg-surface-hover" />
+            <div className="h-7 w-28 rounded-full bg-surface" />
+          </div>
+          <div className="space-y-2.5">
+            {[0, 1, 2, 3, 4, 5].map((r) => (
+              <div key={r} className="h-8 rounded-[6px] bg-surface/70" />
+            ))}
+          </div>
+        </div>
+        <div className="dt-card rounded-2xl p-5 lg:col-span-2">
+          <div className="mb-4 h-4 w-24 rounded bg-surface-hover" />
+          <div className="h-44 rounded-xl bg-surface/60" />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function DevicePage() {
@@ -80,13 +251,13 @@ export function DevicePage() {
   );
 
   useEffect(() => {
-    loadOverview();
+    void loadOverview();
   }, [loadOverview]);
 
   useEffect(() => {
     if (!autoRefresh || diagnosing) return;
     const timer = window.setInterval(() => {
-      loadOverview(true);
+      void loadOverview(true);
     }, 5000);
     return () => window.clearInterval(timer);
   }, [autoRefresh, diagnosing, loadOverview]);
@@ -150,6 +321,10 @@ export function DevicePage() {
     }
   };
 
+  if (loading && !overview) {
+    return <DeviceSkeleton />;
+  }
+
   const health = overview?.health;
   const metrics = overview?.metrics;
   const processes = overview?.processes ?? [];
@@ -158,68 +333,68 @@ export function DevicePage() {
     health?.status === "critical"
       ? {
           label: "需要关注",
-          color: "var(--md-error, #D93025)",
-          bg: "#FCE8E6",
-          Icon: ShieldAlert,
+          color: "var(--md-error, #dc2626)",
         }
       : health?.status === "warning"
         ? {
             label: "轻度偏高",
-            color: "#B06000",
-            bg: "#FEF7E0",
-            Icon: AlertTriangle,
+            color: "var(--md-warning, #d97706)",
           }
         : {
             label: "运行良好",
-            color: "var(--md-success, #1E8E3E)",
-            bg: "#E6F4EA",
-            Icon: CheckCircle2,
+            color: "var(--md-success, #16a34a)",
           };
 
   return (
     <div className="mx-auto max-w-6xl space-y-5 p-6">
-      {/* 顶部概览与操作栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-surface/60 px-5 py-4">
-        <div className="flex flex-wrap items-center gap-4">
-          {health ? (
-            <div
-              className="flex items-center gap-2 rounded-full px-3.5 py-1.5 text-sm font-medium"
-              style={{ backgroundColor: healthMeta.bg, color: healthMeta.color }}
-            >
-              <healthMeta.Icon className="h-4 w-4" />
-              <span>健康评分 {health.score} / 100</span>
-              <span className="text-xs opacity-80">· {healthMeta.label}</span>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 text-sm text-text-muted">
-              <Activity className="h-4 w-4" />
-              <span>正在采集设备指标...</span>
-            </div>
-          )}
-
-          {metrics && (
-            <div className="flex items-center gap-1.5 text-xs text-text-secondary">
-              <Clock className="h-3.5 w-3.5 text-text-muted" />
-              <span>已开机 {formatUptime(metrics.uptime_seconds)}</span>
-            </div>
+      {/* 顶部概览与健康评分圆环 */}
+      <div className="dt-card flex flex-wrap items-center justify-between gap-4 rounded-2xl px-5 py-3.5">
+        <div className="flex flex-wrap items-center gap-3.5">
+          {health && (
+            <>
+              <HealthScoreRing score={health.score} color={healthMeta.color} />
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[14px] font-medium text-text-primary">
+                    本机健康状态 · {healthMeta.label}
+                  </span>
+                  <span className="tnum text-[12px] text-text-muted">
+                    {health.score} / 100
+                  </span>
+                </div>
+                {metrics && (
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[12px] text-text-muted">
+                    <Clock className="h-3 w-3" />
+                    <span>已开机 {formatUptime(metrics.uptime_seconds)}</span>
+                    {autoRefresh && (
+                      <>
+                        <span>·</span>
+                        <span>每 5 秒平滑采样</span>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            </>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <label className="flex cursor-pointer items-center gap-2 rounded-full border border-border bg-canvas px-3 py-1.5 text-xs text-text-secondary">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex cursor-pointer items-center gap-1.5 rounded-[8px] border border-border bg-canvas px-3 py-1.5 text-[12px] text-text-secondary transition-colors hover:bg-surface">
             <input
               type="checkbox"
               checked={autoRefresh}
               onChange={(e) => setAutoRefresh(e.target.checked)}
-              className="accent-[#1A73E8]"
+              className="accent-accent"
             />
-            每 5 秒自动刷新
+            自动刷新
           </label>
 
           <button
-            onClick={() => loadOverview(false)}
+            type="button"
+            onClick={() => void loadOverview(false)}
             disabled={refreshing}
-            className="flex items-center gap-1.5 rounded-full border border-border bg-canvas px-3.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-hover disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-[8px] border border-border bg-canvas px-3 py-1.5 text-[12px] font-medium text-text-secondary transition-colors hover:bg-surface hover:text-text-primary disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
             刷新
@@ -227,16 +402,18 @@ export function DevicePage() {
 
           {diagnosing ? (
             <button
+              type="button"
               onClick={handleStopDiagnose}
-              className="flex items-center gap-1.5 rounded-full bg-surface-hover px-4 py-1.5 text-xs font-medium text-text-primary transition-colors hover:opacity-90"
+              className="flex items-center gap-1.5 rounded-[8px] bg-surface-hover px-3.5 py-1.5 text-[12px] font-medium text-text-primary transition-colors"
             >
-              <Square className="h-3.5 w-3.5 fill-current" />
+              <Square className="h-3 w-3 fill-current" />
               停止体检
             </button>
           ) : (
             <button
-              onClick={handleDiagnose}
-              className="flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-white transition-colors hover:opacity-90"
+              type="button"
+              onClick={() => void handleDiagnose()}
+              className="flex items-center gap-1.5 rounded-[8px] bg-primary px-3.5 py-1.5 text-[12px] font-medium text-primary-ink transition-colors hover:bg-primary-hover"
             >
               <Sparkles className="h-3.5 w-3.5" />
               一键 AI 体检
@@ -246,20 +423,20 @@ export function DevicePage() {
       </div>
 
       {loadError && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
           获取设备信息失败：{loadError}
         </div>
       )}
 
       {/* 规则体检提示条 */}
       {health && health.issues.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-900">
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/35 dark:text-amber-200">
           <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
           <span className="font-medium">规则检测提醒：</span>
           {health.issues.map((issue, idx) => (
             <span
               key={idx}
-              className="rounded-full bg-white/80 px-2.5 py-0.5 text-amber-900 ring-1 ring-amber-200"
+              className="rounded-full bg-canvas/90 px-2.5 py-0.5 text-amber-900 ring-1 ring-amber-200 dark:bg-amber-950/60 dark:text-amber-200 dark:ring-amber-800/50"
             >
               {issue}
             </span>
@@ -267,33 +444,35 @@ export function DevicePage() {
         </div>
       )}
 
-      {/* 核心硬件指标卡片 */}
+      {/* 核心硬件指标卡片（滚动数字 + 弹簧进度条） */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
         {/* CPU */}
-        <div className="rounded-2xl border border-border bg-canvas p-4">
+        <div className="dt-card rounded-2xl p-4">
           <div className="flex items-center justify-between">
-            <span className="flex items-center gap-2 text-xs font-medium text-text-secondary">
-              <Cpu className="h-4 w-4 text-accent" />
+            <span className="flex items-center gap-2 text-[12px] font-medium text-text-secondary">
+              <Cpu className="h-4 w-4 text-text-muted" />
               处理器 (CPU)
             </span>
-            <span className="text-xl font-semibold text-text-primary">
-              {metrics ? `${metrics.cpu.percent}%` : "--"}
+            <span className="text-[22px] font-medium tracking-[-0.02em] text-text-primary">
+              {metrics ? (
+                <AnimatedNumber value={metrics.cpu.percent} decimals={1} suffix="%" />
+              ) : (
+                "--"
+              )}
             </span>
           </div>
-          <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-surface">
-            <div
-              className="h-full rounded-full transition-all duration-300"
-              style={{
-                width: `${Math.min(100, metrics?.cpu.percent ?? 0)}%`,
-                backgroundColor: barColor(metrics?.cpu.percent ?? 0),
-              }}
+          <div className="mt-3">
+            <SmoothBar
+              percent={metrics?.cpu.percent ?? 0}
+              color={barColor(metrics?.cpu.percent ?? 0)}
+              heightClass="h-2"
             />
           </div>
-          <div className="mt-3 flex items-center justify-between text-xs text-text-muted">
+          <div className="tnum mt-3 flex items-center justify-between text-[11.5px] text-text-muted">
             <span>
               {metrics
                 ? `${metrics.cpu.cores_physical} 核 / ${metrics.cpu.cores_logical} 线程`
-                : "加载中"}
+                : ""}
             </span>
             <span>
               {metrics?.cpu.freq_mhz ? `${Math.round(metrics.cpu.freq_mhz)} MHz` : ""}
@@ -302,100 +481,110 @@ export function DevicePage() {
         </div>
 
         {/* 内存 */}
-        <div className="rounded-2xl border border-border bg-canvas p-4">
+        <div className="dt-card rounded-2xl p-4">
           <div className="flex items-center justify-between">
-            <span className="flex items-center gap-2 text-xs font-medium text-text-secondary">
-              <MemoryStick className="h-4 w-4 text-accent" />
+            <span className="flex items-center gap-2 text-[12px] font-medium text-text-secondary">
+              <MemoryStick className="h-4 w-4 text-text-muted" />
               内存 (RAM)
             </span>
-            <span className="text-xl font-semibold text-text-primary">
-              {metrics ? `${metrics.memory.percent}%` : "--"}
+            <span className="text-[22px] font-medium tracking-[-0.02em] text-text-primary">
+              {metrics ? (
+                <AnimatedNumber value={metrics.memory.percent} decimals={1} suffix="%" />
+              ) : (
+                "--"
+              )}
             </span>
           </div>
-          <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-surface">
-            <div
-              className="h-full rounded-full transition-all duration-300"
-              style={{
-                width: `${Math.min(100, metrics?.memory.percent ?? 0)}%`,
-                backgroundColor: barColor(metrics?.memory.percent ?? 0),
-              }}
+          <div className="mt-3">
+            <SmoothBar
+              percent={metrics?.memory.percent ?? 0}
+              color={barColor(metrics?.memory.percent ?? 0)}
+              heightClass="h-2"
             />
           </div>
-          <div className="mt-3 flex items-center justify-between text-xs text-text-muted">
+          <div className="tnum mt-3 flex items-center justify-between text-[11.5px] text-text-muted">
             <span>
-              {metrics
-                ? `${metrics.memory.used_gb} / ${metrics.memory.total_gb} GB`
-                : "加载中"}
+              {metrics ? (
+                <>
+                  <AnimatedNumber value={metrics.memory.used_gb} decimals={1} /> /{" "}
+                  {metrics.memory.total_gb} GB
+                </>
+              ) : (
+                ""
+              )}
             </span>
-            <span>{metrics ? `可用 ${metrics.memory.available_gb} GB` : ""}</span>
+            <span>
+              {metrics ? (
+                <>
+                  可用 <AnimatedNumber value={metrics.memory.available_gb} decimals={1} /> GB
+                </>
+              ) : (
+                ""
+              )}
+            </span>
           </div>
         </div>
 
         {/* 磁盘 */}
-        <div className="rounded-2xl border border-border bg-canvas p-4">
+        <div className="dt-card rounded-2xl p-4">
           <div className="flex items-center justify-between">
-            <span className="flex items-center gap-2 text-xs font-medium text-text-secondary">
-              <HardDrive className="h-4 w-4 text-accent" />
+            <span className="flex items-center gap-2 text-[12px] font-medium text-text-secondary">
+              <HardDrive className="h-4 w-4 text-text-muted" />
               磁盘分区
             </span>
-            <span className="text-xs text-text-muted">
-              {metrics ? `${metrics.disks.length} 个分区` : "--"}
+            <span className="tnum text-[11.5px] text-text-muted">
+              {metrics ? `${metrics.disks.length} 个分区` : ""}
             </span>
           </div>
           <div className="mt-2.5 max-h-24 space-y-2 overflow-y-auto pr-1">
             {metrics?.disks.map((disk) => (
               <div key={disk.mountpoint} className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between text-[11.5px]">
                   <span className="font-medium text-text-primary">{disk.mountpoint}</span>
-                  <span className="text-text-muted">
-                    {disk.percent}% · 剩 {disk.free_gb} GB
+                  <span className="tnum text-text-muted">
+                    <AnimatedNumber value={disk.percent} decimals={1} suffix="%" /> · 剩{" "}
+                    {disk.free_gb} GB
                   </span>
                 </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface">
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${Math.min(100, disk.percent)}%`,
-                      backgroundColor: barColor(disk.percent),
-                    }}
-                  />
-                </div>
+                <SmoothBar percent={disk.percent} color={barColor(disk.percent)} />
               </div>
             ))}
-            {!metrics && <div className="text-xs text-text-muted">加载中...</div>}
           </div>
         </div>
 
         {/* 电池 */}
-        <div className="rounded-2xl border border-border bg-canvas p-4">
+        <div className="dt-card rounded-2xl p-4">
           <div className="flex items-center justify-between">
-            <span className="flex items-center gap-2 text-xs font-medium text-text-secondary">
+            <span className="flex items-center gap-2 text-[12px] font-medium text-text-secondary">
               {metrics?.battery?.power_plugged ? (
-                <BatteryCharging className="h-4 w-4 text-accent" />
+                <BatteryCharging className="h-4 w-4 text-text-muted" />
               ) : (
-                <Battery className="h-4 w-4 text-accent" />
+                <Battery className="h-4 w-4 text-text-muted" />
               )}
               电源与电池
             </span>
-            <span className="text-xl font-semibold text-text-primary">
-              {metrics?.battery ? `${metrics.battery.percent}%` : "AC"}
+            <span className="text-[22px] font-medium tracking-[-0.02em] text-text-primary">
+              {metrics?.battery ? (
+                <AnimatedNumber value={metrics.battery.percent} decimals={0} suffix="%" />
+              ) : (
+                "AC"
+              )}
             </span>
           </div>
           {metrics?.battery ? (
             <>
-              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-surface">
-                <div
-                  className="h-full rounded-full transition-all duration-300"
-                  style={{
-                    width: `${Math.min(100, metrics.battery.percent)}%`,
-                    backgroundColor:
-                      !metrics.battery.power_plugged && metrics.battery.percent <= 20
-                        ? "var(--md-error, #D93025)"
-                        : "var(--md-success, #1E8E3E)",
-                  }}
+              <div className="mt-3">
+                <SmoothBar
+                  percent={metrics.battery.percent}
+                  color={
+                    !metrics.battery.power_plugged && metrics.battery.percent <= 20
+                      ? "var(--md-error, #dc2626)"
+                      : "var(--md-success, #16a34a)"
+                  }
+                  heightClass="h-2"
                 />
               </div>
-              <div className="mt-3 flex items-center justify-between text-xs text-text-muted">
+              <div className="mt-3 flex items-center justify-between text-[11.5px] text-text-muted">
                 <span>{metrics.battery.power_plugged ? "已接通电源" : "电池供电中"}</span>
                 <span>
                   {!metrics.battery.power_plugged
@@ -405,99 +594,119 @@ export function DevicePage() {
               </div>
             </>
           ) : (
-            <div className="mt-4 text-xs text-text-muted">
-              {loading ? "检测中..." : "未检测到电池（台式机或外接电源模式）"}
+            <div className="mt-4 text-[12px] text-text-muted">
+              未检测到电池（台式机或外接电源模式）
             </div>
           )}
         </div>
       </div>
 
-      {/* 下半区：Top 进程 + AI 体检建议 */}
+      {/* 下半区：Top 进程（排序位移动画） + AI 体检建议 */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
-        {/* Top 进程表格 */}
-        <div className="rounded-2xl border border-border bg-canvas p-5 lg:col-span-3">
+        <div className="dt-card rounded-2xl p-5 lg:col-span-3">
           <div className="mb-4 flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-semibold text-text-primary">Top 占用进程</h2>
-              <p className="text-xs text-text-muted">实时查看资源消耗最高的本地进程</p>
+              <h2 className="text-[14px] font-medium text-text-primary">Top 占用进程</h2>
+              <p className="text-[12px] text-text-muted">
+                实时追踪资源消耗最高的本地进程，切换排序平滑重排
+              </p>
             </div>
-            <div className="flex rounded-full bg-surface p-0.5 text-xs">
-              <button
-                onClick={() => setSortBy("memory")}
-                className={`rounded-full px-3 py-1 font-medium transition-colors ${
-                  sortBy === "memory"
-                    ? "bg-canvas text-accent shadow-xs"
-                    : "text-text-secondary hover:text-text-primary"
-                }`}
-              >
-                按内存
-              </button>
-              <button
-                onClick={() => setSortBy("cpu")}
-                className={`rounded-full px-3 py-1 font-medium transition-colors ${
-                  sortBy === "cpu"
-                    ? "bg-canvas text-accent shadow-xs"
-                    : "text-text-secondary hover:text-text-primary"
-                }`}
-              >
-                按 CPU
-              </button>
+            <div className="flex rounded-[8px] bg-surface p-0.5 text-[12px]">
+              {(
+                [
+                  { id: "memory", label: "按内存" },
+                  { id: "cpu", label: "按 CPU" },
+                ] as const
+              ).map((tab) => {
+                const active = sortBy === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setSortBy(tab.id)}
+                    className={`relative rounded-[6px] px-3 py-1 font-medium transition-colors ${
+                      active ? "text-text-primary" : "text-text-muted hover:text-text-primary"
+                    }`}
+                  >
+                    {active && (
+                      <motion.span
+                        layoutId="device-sort-pill"
+                        transition={{ type: "spring", stiffness: 500, damping: 35 }}
+                        className="absolute inset-0 rounded-[6px] bg-canvas shadow-[0_0_0_0.5px_var(--md-border),0_1px_1px_rgba(0,0,0,0.04)]"
+                      />
+                    )}
+                    <span className="relative z-10">{tab.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-border text-text-muted">
-                  <th className="pb-2.5 font-medium">进程名</th>
-                  <th className="pb-2.5 font-medium">PID</th>
-                  <th className="pb-2.5 text-right font-medium">内存</th>
-                  <th className="pb-2.5 text-right font-medium">CPU</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/60">
-                {processes.map((proc) => (
-                  <tr key={proc.pid} className="hover:bg-surface/60">
-                    <td className="max-w-[200px] truncate py-2.5 font-medium text-text-primary">
-                      {proc.name}
-                    </td>
-                    <td className="py-2.5 font-mono text-text-muted">{proc.pid}</td>
-                    <td className="py-2.5 text-right text-text-secondary">
-                      {proc.memory_mb.toFixed(1)} MB
-                      <span className="ml-1 text-text-muted">({proc.memory_percent}%)</span>
-                    </td>
-                    <td className="py-2.5 text-right font-medium text-text-primary">
-                      {proc.cpu_percent}%
-                    </td>
+            <LayoutGroup id="device-top-procs">
+              <table className="w-full text-left text-[12.5px]">
+                <thead>
+                  <tr className="border-b border-border text-[11.5px] text-text-muted">
+                    <th className="pb-2 font-medium">进程名</th>
+                    <th className="pb-2 font-medium">PID</th>
+                    <th className="pb-2 text-right font-medium">内存</th>
+                    <th className="pb-2 text-right font-medium">CPU</th>
                   </tr>
-                ))}
-                {processes.length === 0 && (
-                  <tr>
-                    <td colSpan={4} className="py-6 text-center text-text-muted">
-                      {loading ? "正在加载进程列表..." : "暂无进程数据"}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {processes.map((proc) => (
+                    <motion.tr
+                      key={proc.pid}
+                      layout="position"
+                      transition={{ type: "spring", stiffness: 420, damping: 34 }}
+                      className="hover:bg-surface/60"
+                    >
+                      <td className="max-w-[200px] truncate py-2.5 font-medium text-text-primary">
+                        {proc.name}
+                      </td>
+                      <td className="tnum py-2.5 font-mono text-[11.5px] text-text-muted">
+                        {proc.pid}
+                      </td>
+                      <td className="tnum py-2.5 text-right text-text-secondary">
+                        <AnimatedNumber value={proc.memory_mb} decimals={1} /> MB
+                        <span className="ml-1 text-text-muted">
+                          (<AnimatedNumber value={proc.memory_percent} decimals={1} suffix="%" />)
+                        </span>
+                      </td>
+                      <td className="tnum py-2.5 text-right font-medium text-text-primary">
+                        <AnimatedNumber value={proc.cpu_percent} decimals={1} suffix="%" />
+                      </td>
+                    </motion.tr>
+                  ))}
+                  {processes.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="py-6 text-center text-text-muted">
+                        暂无进程数据
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </LayoutGroup>
           </div>
         </div>
 
         {/* AI 体检建议 */}
-        <div className="flex flex-col rounded-2xl border border-border bg-canvas p-5 lg:col-span-2">
+        <div className="dt-card flex flex-col rounded-2xl p-5 lg:col-span-2">
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4 text-accent" />
-              <h2 className="text-sm font-semibold text-text-primary">AI 体检建议</h2>
+              <h2 className="text-[14px] font-medium text-text-primary">AI 体检建议</h2>
             </div>
             {diagnosisText && (
               <button
+                type="button"
                 onClick={handleCopyDiagnosis}
-                className="flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-text-secondary hover:bg-surface-hover"
+                className="flex items-center gap-1 rounded-[6px] px-2 py-1 text-[12px] text-text-secondary hover:bg-surface"
               >
                 {copied ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-green-600" />
+                    <Check className="h-3.5 w-3.5 text-[#16a34a]" />
                     已复制
                   </>
                 ) : (
@@ -511,7 +720,7 @@ export function DevicePage() {
           </div>
 
           {diagnosisError && (
-            <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+            <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200">
               {diagnosisError}
             </div>
           )}
@@ -528,12 +737,12 @@ export function DevicePage() {
               </div>
             ) : (
               <div className="flex h-44 flex-col items-center justify-center gap-2 rounded-xl bg-surface/60 px-4 text-center">
-                <Sparkles className="h-6 w-6 text-accent/70" />
-                <p className="text-xs font-medium text-text-secondary">
+                <Sparkles className="h-5 w-5 text-text-muted" />
+                <p className="text-[12.5px] font-medium text-text-secondary">
                   点击右上角「一键 AI 体检」
                 </p>
-                <p className="text-[11px] text-text-muted">
-                  结合实时硬件指标、Top 进程与规则阈值，由本地模型为你生成个性化优化建议
+                <p className="text-[11.5px] text-text-muted">
+                  结合实时硬件指标、Top 进程与规则阈值，由本机模型生成优化建议
                 </p>
               </div>
             )}

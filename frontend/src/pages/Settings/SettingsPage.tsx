@@ -165,7 +165,7 @@ export function SettingsPage({ health, onSettingsSaved }: SettingsPageProps) {
         <button
           onClick={handleSave}
           disabled={saving}
-          className="inline-flex items-center gap-2 rounded-full bg-accent px-5 py-2 text-sm font-medium text-white transition-colors hover:opacity-90 disabled:opacity-60"
+          className="inline-flex items-center gap-2 rounded-[8px] bg-primary px-5 py-2 text-sm font-medium text-primary-ink transition-colors hover:bg-primary-hover disabled:opacity-60"
         >
           {saving ? (
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -552,7 +552,7 @@ export function SettingsPage({ health, onSettingsSaved }: SettingsPageProps) {
                   type="button"
                   disabled={clearing}
                   onClick={() => handleClear("settings")}
-                  className="rounded-full bg-accent px-3.5 py-1.5 text-xs font-medium text-white"
+                  className="rounded-[7px] bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-ink hover:bg-primary-hover"
                 >
                   {clearing ? "重置中…" : "确认恢复"}
                 </button>

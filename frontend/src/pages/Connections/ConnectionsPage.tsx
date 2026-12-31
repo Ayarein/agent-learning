@@ -135,7 +135,7 @@ export function ConnectionsPage({
                 <button
                   type="button"
                   onClick={() => setTab("device")}
-                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-accent-hover"
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-[8px] bg-primary px-4 py-2 text-xs font-medium text-primary-ink transition-colors hover:bg-primary-hover"
                 >
                   <span>打开监控与诊断</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -163,7 +163,7 @@ export function ConnectionsPage({
                           >
                             <Icon className="h-4.5 w-4.5" />
                           </div>
-                          <span className="rounded-full bg-sidebar px-2 py-0.5 text-[10.5px] font-medium text-text-muted">
+                          <span className="rounded-full bg-surface px-2 py-0.5 text-[10.5px] font-medium text-text-muted">
                             已接入
                           </span>
                         </div>
@@ -193,7 +193,7 @@ export function ConnectionsPage({
             </div>
 
             {/* 隐私与安全边界说明 */}
-            <div className="rounded-2xl border border-border bg-sidebar/70 p-4">
+            <div className="rounded-xl border border-border bg-surface/50 p-4">
               <div className="flex items-start gap-3">
                 <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#16a34a]" />
                 <div className="space-y-1 text-xs leading-relaxed text-text-secondary">

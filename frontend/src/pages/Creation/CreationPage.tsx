@@ -247,7 +247,7 @@ export function CreationPage({ onOpenChatSession }: CreationPageProps) {
   return (
     <div className="flex h-full overflow-hidden">
       {/* 左侧模板列表 */}
-      <aside className="flex w-[276px] shrink-0 flex-col border-r border-border bg-sidebar/60">
+      <aside className="flex w-[276px] shrink-0 flex-col border-r border-border bg-surface/45">
         <div className="border-b border-border p-3">
           <div className="mb-2.5 flex items-center gap-2 px-1 text-xs font-medium text-text-secondary">
             <Sparkles className="h-3.5 w-3.5 text-accent" />
@@ -262,7 +262,7 @@ export function CreationPage({ onOpenChatSession }: CreationPageProps) {
                   onClick={() => setActiveCategory(cat.key)}
                   className={`rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
                     active
-                      ? "bg-accent text-white"
+                      ? "bg-primary text-primary-ink"
                       : "bg-surface text-text-secondary hover:bg-surface-hover"
                   }`}
                 >
@@ -422,7 +422,7 @@ export function CreationPage({ onOpenChatSession }: CreationPageProps) {
                 ) : (
                   <button
                     onClick={handleGenerate}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-full bg-accent px-4 py-2.5 text-sm font-medium text-white transition-colors hover:opacity-90"
+                    className="flex flex-1 items-center justify-center gap-2 rounded-[8px] bg-primary px-4 py-2.5 text-sm font-medium text-primary-ink transition-colors hover:bg-primary-hover"
                   >
                     <Sparkles className="h-4 w-4" />
                     <span>开始创作</span>

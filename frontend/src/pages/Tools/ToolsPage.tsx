@@ -35,25 +35,25 @@ const COLOR_OPTIONS: {
     key: "yellow",
     label: "浅黄",
     dot: "#fef3c7",
-    cardClass: "bg-[#fefce8] border-[#fde68a]",
+    cardClass: "bg-[#fefce8] border-[#fde68a] dark:bg-amber-950/30 dark:border-amber-800/40",
   },
   {
     key: "blue",
     label: "浅蓝",
     dot: "#dbeafe",
-    cardClass: "bg-[#eff6ff] border-[#bfdbfe]",
+    cardClass: "bg-[#eff6ff] border-[#bfdbfe] dark:bg-blue-950/30 dark:border-blue-800/40",
   },
   {
     key: "green",
     label: "浅绿",
     dot: "#dcfce7",
-    cardClass: "bg-[#f0fdf4] border-[#bbf7d0]",
+    cardClass: "bg-[#f0fdf4] border-[#bbf7d0] dark:bg-emerald-950/30 dark:border-emerald-800/40",
   },
   {
     key: "pink",
     label: "浅粉",
     dot: "#fce7f3",
-    cardClass: "bg-[#fdf2f8] border-[#fbcfe8]",
+    cardClass: "bg-[#fdf2f8] border-[#fbcfe8] dark:bg-pink-950/30 dark:border-pink-800/40",
   },
 ];
 
@@ -416,7 +416,7 @@ export function ToolsPage() {
             type="button"
             disabled={submitting || (!newTitle.trim() && !newContent.trim())}
             onClick={handleCreate}
-            className="flex items-center gap-1.5 rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex items-center gap-1.5 rounded-[8px] bg-primary px-4 py-1.5 text-xs font-medium text-primary-ink transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>{submitting ? "保存中..." : "添加便签"}</span>
@@ -543,7 +543,7 @@ export function ToolsPage() {
                   type="button"
                   disabled={savingEdit}
                   onClick={handleSaveEdit}
-                  className="rounded-full bg-accent px-4 py-1.5 text-xs font-medium text-white hover:bg-accent-hover disabled:opacity-50"
+                  className="rounded-[7px] bg-primary px-4 py-1.5 text-xs font-medium text-primary-ink hover:bg-primary-hover disabled:opacity-50"
                 >
                   {savingEdit ? "保存中..." : "保存修改"}
                 </button>

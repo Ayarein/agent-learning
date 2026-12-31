@@ -10,6 +10,8 @@ import {
   FileText,
   Loader2,
   Mic,
+  PanelLeftClose,
+  PanelLeftOpen,
   PenTool,
   Save,
   Search,
@@ -59,6 +61,7 @@ export function ResultsPage({
   onOpenChatSession,
 }: ResultsPageProps) {
   const [subView, setSubView] = useState<"archive" | "creation">("archive");
+  const [listCollapsed, setListCollapsed] = useState(false);
 
   // 会议成果列表 & 当前选中
   const [meetings, setMeetings] = useState<MeetingSummaryItem[]>([]);
@@ -346,7 +349,7 @@ export function ResultsPage({
             <button
               type="button"
               onClick={() => setSubView("archive")}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-sidebar px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"
+              className="inline-flex items-center gap-1.5 rounded-[8px] border border-border bg-surface/60 px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
               <span>返回我的成果</span>
@@ -365,13 +368,27 @@ export function ResultsPage({
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-canvas">
-      {/* 顶部标题栏（视频 03:10 同款） */}
+      {/* 顶部标题栏 */}
       <div className="flex shrink-0 items-center justify-between border-b border-border px-6 py-4">
-        <div>
-          <h2 className="text-lg font-semibold text-text-primary">我的成果</h2>
-          <p className="mt-0.5 text-xs text-text-muted">
-            统一整理、修订与导出会议纪要和创作草稿，支持一键导出 Word 文档
-          </p>
+        <div className="flex items-start gap-2.5">
+          <button
+            type="button"
+            onClick={() => setListCollapsed((v) => !v)}
+            title={listCollapsed ? "展开成果列表" : "收起成果列表"}
+            className="mt-0.5 shrink-0 rounded-[7px] p-1.5 text-text-muted transition-colors hover:bg-surface hover:text-text-primary"
+          >
+            {listCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
+          </button>
+          <div>
+            <h2 className="text-lg font-semibold text-text-primary">我的成果</h2>
+            <p className="mt-0.5 text-xs text-text-muted">
+              统一整理、修订与导出会议纪要和创作草稿，支持一键导出 Word 文档
+            </p>
+          </div>
         </div>
 
         <div className="flex items-center gap-2.5">
@@ -389,7 +406,7 @@ export function ResultsPage({
               setModalError(null);
               setMeetingModalOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-accent-hover"
+            className="inline-flex items-center gap-1.5 rounded-[8px] bg-primary px-4 py-2 text-xs font-medium text-primary-ink transition-colors hover:bg-primary-hover"
           >
             <Mic className="h-3.5 w-3.5" />
             <span>整理会议纪要</span>
@@ -399,8 +416,9 @@ export function ResultsPage({
 
       {/* 主体双栏工作台 */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* 左侧成果列表 */}
-        <aside className="flex w-[272px] shrink-0 flex-col border-r border-border bg-sidebar/60">
+        {/* 左侧成果列表（可收起释放编辑/阅读空间） */}
+        {!listCollapsed && (
+        <aside className="flex w-[272px] shrink-0 flex-col border-r border-border bg-surface/45">
           <div className="p-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-muted" />
@@ -469,6 +487,7 @@ export function ResultsPage({
             )}
           </div>
         </aside>
+        )}
 
         {/* 右侧编辑 / 预览画布 */}
         <section className="flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
@@ -504,7 +523,7 @@ export function ResultsPage({
                 <button
                   type="button"
                   onClick={() => setMeetingModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-medium text-white hover:bg-accent-hover"
+                  className="inline-flex items-center gap-1.5 rounded-[8px] bg-primary px-4 py-2 text-xs font-medium text-primary-ink hover:bg-primary-hover"
                 >
                   <Mic className="h-3.5 w-3.5" />
                   <span>整理会议纪要</span>
@@ -587,7 +606,7 @@ export function ResultsPage({
                       setDirty(true);
                     }}
                     rows={18}
-                    className="h-full min-h-[360px] w-full resize-none rounded-2xl border border-border bg-sidebar/50 p-4 font-mono text-[13.5px] leading-7 text-text-primary outline-none focus:border-accent focus:bg-canvas"
+                    className="h-full min-h-[360px] w-full resize-none rounded-xl border border-border bg-surface/45 p-4 font-mono text-[13.5px] leading-7 text-text-primary outline-none focus:border-accent focus:bg-canvas"
                   />
                 ) : (
                   <div className="mx-auto max-w-3xl">
@@ -595,7 +614,7 @@ export function ResultsPage({
 
                     {/* 折叠查看原始转写 */}
                     {detail.transcript && (
-                      <div className="mt-8 overflow-hidden rounded-xl border border-border bg-sidebar/50">
+                      <div className="mt-8 overflow-hidden rounded-xl border border-border bg-surface/45">
                         <button
                           type="button"
                           onClick={() => setShowTranscript((v) => !v)}
@@ -627,7 +646,7 @@ export function ResultsPage({
               </div>
 
               {/* 底部导出与保存操作条（视频 03:17 同款） */}
-              <div className="flex shrink-0 items-center justify-between border-t border-border bg-sidebar/60 px-6 py-3">
+              <div className="flex shrink-0 items-center justify-between border-t border-border bg-surface/45 px-6 py-3">
                 <div className="text-xs text-text-muted">
                   {dirty ? "有未保存的修订" : "所有修改已同步到本地数据库"}
                 </div>
@@ -667,7 +686,7 @@ export function ResultsPage({
                     type="button"
                     disabled={exportingWord}
                     onClick={handleExportWord}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-[8px] bg-primary px-4 py-1.5 text-xs font-medium text-primary-ink transition-colors hover:bg-primary-hover disabled:opacity-50"
                   >
                     {exportingWord ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -742,7 +761,7 @@ export function ResultsPage({
                     <select
                       value={modalStyle}
                       onChange={(e) => setModalStyle(e.target.value)}
-                      className="rounded-lg border border-border bg-sidebar px-2.5 py-1 text-xs text-text-secondary outline-none"
+                      className="rounded-lg border border-border bg-surface/60 px-2.5 py-1 text-xs text-text-secondary outline-none"
                     >
                       {styles.map((s) => (
                         <option key={s.id} value={s.id}>
@@ -783,7 +802,7 @@ export function ResultsPage({
                   value={modalTranscript}
                   onChange={(e) => setModalTranscript(e.target.value)}
                   placeholder="粘贴会议记录或讨论文字，可写清议题、决定、待办与负责人..."
-                  className="w-full resize-none rounded-xl border border-border bg-sidebar/40 p-3.5 text-xs leading-6 text-text-primary outline-none focus:border-accent focus:bg-canvas"
+                  className="w-full resize-none rounded-xl border border-border bg-surface/45 p-3.5 text-xs leading-6 text-text-primary outline-none focus:border-accent focus:bg-canvas"
                 />
               </div>
 
@@ -794,7 +813,7 @@ export function ResultsPage({
               )}
             </div>
 
-            <div className="flex items-center justify-between border-t border-border bg-sidebar px-5 py-3">
+            <div className="flex items-center justify-between border-t border-border bg-surface/50 px-5 py-3">
               <div className="text-[11.5px] text-text-muted">
                 {generating
                   ? "正在流式整理议题、决定与待办..."
