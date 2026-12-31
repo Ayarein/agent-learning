@@ -8,10 +8,12 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from src.core.creation import (
+    build_rewrite_messages,
     get_template,
     list_templates,
     render_user_prompt,
     stream_creation_events,
+    stream_rewrite_events,
 )
 from src.storage import session_repo
 
@@ -21,6 +23,13 @@ router = APIRouter(prefix="/api/creation", tags=["creation"])
 class CreationGenerateRequest(BaseModel):
     template_id: str
     fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class CreationRewriteRequest(BaseModel):
+    text: str
+    mode: str = "concise"
+    instruction: str = ""
+    context: str = ""
 
 
 class SendToChatRequest(BaseModel):
@@ -103,3 +112,39 @@ async def send_creation_to_chat(body: SendToChatRequest) -> dict[str, str]:
     )
 
     return {"session_id": session["id"], "title": session["title"]}
+
+
+@router.post("/rewrite")
+async def rewrite_creation_selection(body: CreationRewriteRequest):
+    """对成果区 / 创作区选中的局部文本进行轻量流式改写。"""
+    try:
+        build_rewrite_messages(
+            text=body.text,
+            mode=body.mode,
+            instruction=body.instruction,
+            context=body.context,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    async def event_stream():
+        try:
+            async for event in stream_rewrite_events(
+                text=body.text,
+                mode=body.mode,
+                instruction=body.instruction,
+                context=body.context,
+            ):
+                yield _sse(event)
+            yield _sse({"type": "done"})
+        except Exception as e:
+            yield _sse({"type": "error", "message": str(e)})
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )

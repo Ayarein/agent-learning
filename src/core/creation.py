@@ -156,6 +156,24 @@ CREATION_TEMPLATES: list[dict[str, Any]] = [
 
 _PRIVATE_KEYS = {"system_prompt", "user_prompt"}
 
+REWRITE_MODES: dict[str, dict[str, str]] = {
+    "concise": {
+        "label": "更简洁",
+        "guide": "将选中内容精简提炼，删除冗余修饰和重复表达，保留全部关键事实、数据、人名与结论，使句子干练有力。",
+    },
+    "formal": {
+        "label": "更正式",
+        "guide": "将选中内容改写为严谨、得体、专业的正式商务/汇报语气，优化用词准确性与句式完整度，不改变核心原意。",
+    },
+    "expand": {
+        "label": "扩写",
+        "guide": "在不改变原意、不编造虚假数据或人物的前提下适度扩写，补充合理的背景承接、细节说明或可执行要点，让段落更充实清晰。",
+    },
+}
+
+MAX_REWRITE_TEXT_CHARS = 8000
+MAX_REWRITE_CONTEXT_CHARS = 1200
+
 
 def list_templates() -> list[dict[str, Any]]:
     """返回前端可用的模板列表，过滤掉仅后端使用的 prompt 字段。"""
@@ -220,3 +238,76 @@ async def stream_creation_events(
         text = getattr(chunk, "content", "")
         if isinstance(text, str) and text:
             yield {"type": "token", "content": text}
+
+
+def build_rewrite_messages(
+    text: str,
+    mode: str = "concise",
+    instruction: str = "",
+    context: str = "",
+) -> list[tuple[str, str]]:
+    """校验局部改写入参并构造直连模型的消息列表。"""
+    clean_text = (text or "").strip()
+    if not clean_text:
+        raise ValueError("待改写文本不能为空")
+    if len(clean_text) > MAX_REWRITE_TEXT_CHARS:
+        raise ValueError(
+            f"选中文本过长（{len(clean_text)} 字，上限 {MAX_REWRITE_TEXT_CHARS} 字），请分小段改写"
+        )
+
+    clean_mode = (mode or "concise").strip().lower()
+    clean_instruction = (instruction or "").strip()
+
+    if clean_mode in REWRITE_MODES:
+        preset = REWRITE_MODES[clean_mode]
+        goal = f"改写模式：{preset['label']}\n要求：{preset['guide']}"
+        if clean_instruction:
+            goal += f"\n补充要求：{clean_instruction}"
+    elif clean_mode == "custom" and clean_instruction:
+        goal = f"自定义改写要求：{clean_instruction}"
+    else:
+        valid = "、".join(REWRITE_MODES.keys())
+        raise ValueError(f"不支持的改写模式：{mode}（可选：{valid} 或 custom）")
+
+    system_prompt = (
+        "你是一名专业中文文档编辑，正在对文档中的局部选中片段执行行内改写。\n"
+        "请严格遵守以下规则：\n"
+        "1. 只输出改写后的替换文本本身，严禁添加任何开场白、解释、标题、引号或 Markdown 代码块围栏。\n"
+        "2. 保持与原文一致的 Markdown 形态（例如原文是普通段落就输出普通段落，原文是列表项就保留列表项风格）。\n"
+        "3. 严禁编造原文中不存在的日期、金额、数据、人名或承诺。"
+    )
+
+    clean_context = (context or "").strip()[:MAX_REWRITE_CONTEXT_CHARS]
+    context_block = (
+        f"上下文参考（仅用于保持语气连贯，切勿输出上下文内容）：\n{clean_context}\n\n"
+        if clean_context
+        else ""
+    )
+
+    user_prompt = f"{goal}\n\n{context_block}待改写原文：\n{clean_text}"
+
+    return [
+        ("system", system_prompt),
+        ("human", user_prompt),
+    ]
+
+
+async def stream_rewrite_events(
+    text: str,
+    mode: str = "concise",
+    instruction: str = "",
+    context: str = "",
+) -> AsyncIterator[dict[str, Any]]:
+    """流式输出局部文本改写结果。"""
+    messages = build_rewrite_messages(
+        text=text,
+        mode=mode,
+        instruction=instruction,
+        context=context,
+    )
+    llm = LLMManager().get_active_chat_model()
+
+    async for chunk in llm.astream(messages):
+        token = getattr(chunk, "content", "")
+        if isinstance(token, str) and token:
+            yield {"type": "token", "content": token}

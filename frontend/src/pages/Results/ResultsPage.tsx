@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
@@ -8,6 +8,7 @@ import {
   Download,
   FileDown,
   FileText,
+  ListChecks,
   Loader2,
   Mic,
   PanelLeftClose,
@@ -33,6 +34,11 @@ import {
   type MeetingStyle,
   type MeetingSummaryItem,
 } from "../../api/meeting";
+import { InlineRewriteLayer } from "../../components/InlineRewriteLayer";
+import {
+  MeetingTodoLiveList,
+  parseMarkdownTodos,
+} from "../../components/MeetingTodoLiveList";
 import { MarkdownContent } from "../Chat/MarkdownContent";
 import { CreationPage } from "../Creation/CreationPage";
 
@@ -78,6 +84,8 @@ export function ResultsPage({
   const [editSummary, setEditSummary] = useState("");
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [syncingTodo, setSyncingTodo] = useState(false);
+  const [forceAddTodo, setForceAddTodo] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
 
   // 复制 / 导出提示
@@ -98,7 +106,13 @@ export function ResultsPage({
   const [modalError, setModalError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const summaryTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+
+  const todoCount = useMemo(
+    () => parseMarkdownTodos(editSummary).length,
+    [editSummary],
+  );
 
   const flashNotice = useCallback((type: "ok" | "err", text: string) => {
     setNotice({ type, text });
@@ -154,6 +168,7 @@ export function ResultsPage({
         setEditParticipants(d.participants);
         setEditSummary(d.summary_md);
         setDirty(false);
+        setForceAddTodo(false);
         setShowTranscript(false);
       })
       .catch((e) => flashNotice("err", (e as Error).message || "加载详情失败"))
@@ -190,6 +205,37 @@ export function ResultsPage({
     } finally {
       setSaving(false);
     }
+  };
+
+  /** 勾选/新增会议待办项时，直接同步回 Markdown 并落库保存 */
+  const handleSyncTodoMarkdown = async (nextSummary: string) => {
+    const prevSummary = editSummary;
+    setEditSummary(nextSummary);
+    if (!detail) {
+      setDirty(true);
+      return;
+    }
+    setSyncingTodo(true);
+    try {
+      const updated = await updateMeetingDetail(detail.id, {
+        title: editTitle.trim() || detail.title,
+        participants: editParticipants.trim(),
+        summary_md: nextSummary,
+      });
+      setDetail(updated);
+      setDirty(false);
+      void loadMeetings(keyword);
+    } catch (e) {
+      setEditSummary(prevSummary);
+      flashNotice("err", (e as Error).message || "待办状态保存失败");
+    } finally {
+      setSyncingTodo(false);
+    }
+  };
+
+  const handleApplyRewrite = (nextSummary: string) => {
+    setEditSummary(nextSummary);
+    setDirty(true);
   };
 
   const handleDelete = async (id: string) => {
@@ -568,6 +614,17 @@ export function ResultsPage({
 
                   {/* 编辑 / 预览切换 */}
                   <div className="flex items-center gap-2">
+                    {viewMode === "preview" && todoCount === 0 && !forceAddTodo && (
+                      <button
+                        type="button"
+                        onClick={() => setForceAddTodo(true)}
+                        title="为此会议纪要添加可勾选待办清单"
+                        className="inline-flex items-center gap-1 rounded-xl border border-border bg-canvas px-2.5 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-surface hover:text-text-primary"
+                      >
+                        <ListChecks className="h-3.5 w-3.5 text-accent" />
+                        <span>+ 待办</span>
+                      </button>
+                    )}
                     <div className="flex items-center rounded-xl bg-surface p-0.5 text-xs">
                       <button
                         type="button"
@@ -599,18 +656,41 @@ export function ResultsPage({
               {/* 正文区 */}
               <div className="flex-1 overflow-y-auto px-6 py-5">
                 {viewMode === "edit" ? (
-                  <textarea
-                    value={editSummary}
-                    onChange={(e) => {
-                      setEditSummary(e.target.value);
-                      setDirty(true);
-                    }}
-                    rows={18}
-                    className="h-full min-h-[360px] w-full resize-none rounded-xl border border-border bg-surface/45 p-4 font-mono text-[13.5px] leading-7 text-text-primary outline-none focus:border-accent focus:bg-canvas"
-                  />
+                  <InlineRewriteLayer
+                    key={`edit-${detail.id}`}
+                    content={editSummary}
+                    onApplyContent={handleApplyRewrite}
+                    textareaRef={summaryTextareaRef}
+                    className="h-full"
+                  >
+                    <textarea
+                      ref={summaryTextareaRef}
+                      value={editSummary}
+                      onChange={(e) => {
+                        setEditSummary(e.target.value);
+                        setDirty(true);
+                      }}
+                      rows={18}
+                      className="h-full min-h-[360px] w-full resize-none rounded-xl border border-border bg-surface/45 p-4 font-mono text-[13.5px] leading-7 text-text-primary outline-none focus:border-accent focus:bg-canvas"
+                    />
+                  </InlineRewriteLayer>
                 ) : (
                   <div className="mx-auto max-w-3xl">
-                    <MarkdownContent content={editSummary} />
+                    <MeetingTodoLiveList
+                      markdown={editSummary}
+                      saving={syncingTodo}
+                      forceShowAdd={forceAddTodo}
+                      onCloseForceAdd={() => setForceAddTodo(false)}
+                      onSyncMarkdown={(nextMd) => void handleSyncTodoMarkdown(nextMd)}
+                    />
+
+                    <InlineRewriteLayer
+                      key={`preview-${detail.id}`}
+                      content={editSummary}
+                      onApplyContent={handleApplyRewrite}
+                    >
+                      <MarkdownContent content={editSummary} />
+                    </InlineRewriteLayer>
 
                     {/* 折叠查看原始转写 */}
                     {detail.transcript && (
@@ -648,7 +728,7 @@ export function ResultsPage({
               {/* 底部导出与保存操作条（视频 03:17 同款） */}
               <div className="flex shrink-0 items-center justify-between border-t border-border bg-surface/45 px-6 py-3">
                 <div className="text-xs text-text-muted">
-                  {dirty ? "有未保存的修订" : "所有修改已同步到本地数据库"}
+                  {dirty ? "有未保存的修订" : "所有修改已同步到本地数据库"} · 选中正文可局部改写
                 </div>
                 <div className="flex items-center gap-2">
                   {dirty && (

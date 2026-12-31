@@ -18,6 +18,7 @@ import {
   type CreationTemplate,
 } from "../../api/creation";
 import { exportDocx } from "../../api/meeting";
+import { InlineRewriteLayer } from "../../components/InlineRewriteLayer";
 import { MarkdownContent } from "../Chat/MarkdownContent";
 
 const CATEGORIES: Array<{ key: string; label: string }> = [
@@ -451,11 +452,15 @@ export function CreationPage({ onOpenChatSession }: CreationPageProps) {
           <div className="flex items-center justify-between border-b border-border bg-canvas px-5 py-3">
             <div className="flex items-center gap-2 text-sm font-medium text-text-primary">
               <span>生成结果</span>
-              {generating && (
+              {generating ? (
                 <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-medium text-accent">
                   正在生成...
                 </span>
-              )}
+              ) : output ? (
+                <span className="rounded-full bg-surface px-2 py-0.5 text-[11px] font-normal text-text-muted">
+                  选中任意段落可局部改写
+                </span>
+              ) : null}
             </div>
 
             <div className="flex items-center gap-2">
@@ -514,7 +519,14 @@ export function CreationPage({ onOpenChatSession }: CreationPageProps) {
             )}
             {output ? (
               <div className="mx-auto max-w-3xl rounded-2xl border border-border bg-canvas p-6 shadow-xs">
-                <MarkdownContent content={output} />
+                <InlineRewriteLayer
+                  key={selectedId ?? "none"}
+                  content={output}
+                  onApplyContent={setOutput}
+                  disabled={generating}
+                >
+                  <MarkdownContent content={output} />
+                </InlineRewriteLayer>
               </div>
             ) : (
               <div className="flex h-full flex-col items-center justify-center text-center text-text-muted">
