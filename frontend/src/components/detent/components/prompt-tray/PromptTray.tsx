@@ -131,6 +131,9 @@ export function PromptTray({
   onRequestWebFetch,
   autoWebFetch,
   onAutoWebFetchChange,
+  thinkingMode,
+  enableThinking,
+  onEnableThinkingChange,
   accept,
   limit = 100000,
   defaultText = '',
@@ -162,6 +165,10 @@ export function PromptTray({
   /** 受控：自动识别并读取消息中公开链接 */
   autoWebFetch?: boolean
   onAutoWebFetchChange?: (next: boolean) => void
+  /** 受控：本机模型思考能力与深度思考开关 */
+  thinkingMode?: 'none' | 'toggle' | 'always'
+  enableThinking?: boolean
+  onEnableThinkingChange?: (next: boolean) => void
   accept?: string
   /** Characters. The count appears in the last 10%; past it Send is held. */
   limit?: number
@@ -823,6 +830,32 @@ export function PromptTray({
             {autoWebFetch && onAutoWebFetchChange && (
               <button type="button" className="pt-tb pt-flag" aria-label="自动读取消息中链接已开启，点击关闭" onMouseDown={(e) => e.preventDefault()} onClick={() => onAutoWebFetchChange(false)} data-tip={'自动读取网页链接已开启'}>
                 {ic.globe}
+              </button>
+            )}
+            {thinkingMode === 'toggle' && onEnableThinkingChange && (
+              <button
+                type="button"
+                className={`pt-tb pt-txt ${enableThinking ? 'pt-flag' : ''}`}
+                aria-pressed={Boolean(enableThinking)}
+                aria-label={enableThinking ? '深度思考已开启，点击关闭以快速回答' : '深度思考已关闭，点击开启'}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onEnableThinkingChange(!enableThinking)}
+                data-tip={enableThinking ? '已开启深度思考（流式展示思考过程）' : '快速模式（点击开启深度思考）'}
+              >
+                {ic.bulb}
+                <span className="pt-mn">深度思考</span>
+              </button>
+            )}
+            {thinkingMode === 'always' && (
+              <button
+                type="button"
+                className="pt-tb pt-txt pt-flag"
+                aria-label="当前模型为强制深度思考型"
+                onMouseDown={(e) => e.preventDefault()}
+                data-tip={'当前模型强制深度思考，思考过程将灰字流式展示'}
+              >
+                {ic.bulb}
+                <span className="pt-mn">深度思考 · 必开</span>
               </button>
             )}
             {web && (

@@ -1,8 +1,11 @@
+export type ThinkingMode = "none" | "toggle" | "always";
+
 export interface LocalModelInfo {
   name: string;
   parameter_size?: string;
   family?: string;
   size_gb?: number | null;
+  thinking_mode?: ThinkingMode;
   is_active?: boolean;
 }
 
@@ -12,6 +15,7 @@ export interface HealthStatus {
   ollama_base_url: string;
   model_mode?: "local" | "cloud";
   active_chat_model: string;
+  active_thinking_mode?: ThinkingMode;
   active_embedding_model: string;
   local_chat_model?: string;
   cloud_model?: string;

@@ -215,7 +215,12 @@ export function DesktopShell({
         ].filter(Boolean),
       ),
     );
-    return names.map((name) => ({ name, parameter_size: "", size_gb: null }));
+    return names.map((name) => ({
+      name,
+      parameter_size: "",
+      size_gb: null,
+      thinking_mode: undefined,
+    }));
   }, [health]);
 
   const localEmbeddingModels = useMemo(() => {
@@ -239,13 +244,31 @@ export function DesktopShell({
     }));
   }, [health]);
 
-  const estimateSpeedHint = (sizeGb?: number | null, paramSize?: string) => {
-    if (typeof sizeGb === "number") {
-      if (sizeGb <= 3.5) return "响应快";
-      if (sizeGb <= 8.5) return "均衡";
-      return "高质量 · 稍慢";
+  const describeLocalModel = (m: {
+    size_gb?: number | null;
+    parameter_size?: string;
+    thinking_mode?: "none" | "toggle" | "always";
+  }) => {
+    const sizeGb = m.size_gb;
+    const paramSize = m.parameter_size;
+    const isLight =
+      (typeof sizeGb === "number" && sizeGb <= 2.2) ||
+      Boolean(paramSize && /^([0-2](\.\d+)?b)$/i.test(paramSize.trim()));
+    const isMedium =
+      (typeof sizeGb === "number" && sizeGb <= 5.5) ||
+      Boolean(paramSize && /^([3-5](\.\d+)?b)$/i.test(paramSize.trim()));
+
+    if (m.thinking_mode === "always") {
+      return "强制深度思考 · 较耗时";
     }
-    if (paramSize && /([1-4]b)/i.test(paramSize)) return "响应快";
+    if (m.thinking_mode === "toggle") {
+      if (isLight) return "轻量 · 秒回（可切换思考）";
+      if (isMedium) return "日常 · 均衡（可切换思考）";
+      return "高质量 · 较耗时（可切换思考）";
+    }
+    if (isLight) return "轻量 · 较快";
+    if (isMedium) return "日常 · 均衡";
+    if (typeof sizeGb === "number" && sizeGb > 5.5) return "高质量 · 较耗时";
     return "本机推理";
   };
 
@@ -813,7 +836,7 @@ export function DesktopShell({
                     <div className="max-h-48 space-y-0.5 overflow-y-auto">
                       {localChatModels.map((m) => {
                         const selected = !isCloudMode && activeModelName === m.name;
-                        const speedHint = estimateSpeedHint(m.size_gb, m.parameter_size);
+                        const speedHint = describeLocalModel(m);
                         return (
                           <button
                             key={m.name}
@@ -841,6 +864,16 @@ export function DesktopShell({
                                   {m.parameter_size && (
                                     <span className="shrink-0 rounded bg-canvas px-1 py-0.2 text-[10px] text-text-muted ring-1 ring-border">
                                       {m.parameter_size}
+                                    </span>
+                                  )}
+                                  {m.thinking_mode === "always" && (
+                                    <span className="shrink-0 rounded bg-[#fef3c7] px-1 py-0.2 text-[10px] text-[#92400e] dark:bg-[#451a03]/60 dark:text-[#fcd34d]">
+                                      深度思考
+                                    </span>
+                                  )}
+                                  {m.thinking_mode === "toggle" && (
+                                    <span className="shrink-0 rounded bg-accent-soft px-1 py-0.2 text-[10px] text-accent">
+                                      可思考
                                     </span>
                                   )}
                                 </div>

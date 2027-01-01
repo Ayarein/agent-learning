@@ -1,10 +1,12 @@
 """L2 应用服务层：健康检查与本机 Ollama 状态/模型分组探测。"""
 
+import asyncio
 from typing import Any
 
 import httpx
 from fastapi import APIRouter
 
+from src.core.llm import probe_thinking_mode
 from src.storage.settings_repo import get_settings
 
 router = APIRouter(prefix="/api", tags=["health"])
@@ -83,9 +85,27 @@ async def health() -> dict[str, Any]:
                     )
                 else:
                     chat_models.append(info)
+            if chat_models:
+                modes = await asyncio.gather(
+                    *(
+                        asyncio.to_thread(probe_thinking_mode, base_url, m["name"])
+                        for m in chat_models
+                    )
+                )
+                for m, mode in zip(chat_models, modes):
+                    m["thinking_mode"] = mode
             ollama_connected = True
     except Exception as e:
         ollama_error = str(e)
+
+    active_thinking_mode = "none"
+    if model_mode == "local":
+        matched = next(
+            (m for m in chat_models if m["name"] == cfg["chat_model"]),
+            None,
+        )
+        if matched:
+            active_thinking_mode = matched.get("thinking_mode", "none")
 
     return {
         "status": "ok",
@@ -93,6 +113,7 @@ async def health() -> dict[str, Any]:
         "ollama_base_url": base_url,
         "model_mode": model_mode,
         "active_chat_model": active_chat_model,
+        "active_thinking_mode": active_thinking_mode,
         "active_embedding_model": active_embedding_model,
         "local_chat_model": cfg["chat_model"],
         "cloud_model": cfg["cloud_model"],

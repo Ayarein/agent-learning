@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   Calendar,
   ChevronDown,
@@ -8,9 +8,11 @@ import {
   Cpu,
   Globe,
   HardDrive,
+  Lightbulb,
   Mail,
   Square,
   Wrench,
+  Zap,
 } from "lucide-react";
 import type { RunMeta, ToolCallRecord } from "../../api/chat";
 import { AgentStatus } from "@/components/detent/components/agent-status/AgentStatus";
@@ -171,33 +173,82 @@ function useLiveSeconds(active: boolean) {
 interface RunTimelineProps {
   toolCalls?: ToolCallRecord[];
   meta?: RunMeta;
+  thinking?: string;
+  hasContent?: boolean;
   sourceCount?: number;
   running?: boolean;
+  activeModelMode?: "local" | "cloud" | string;
+  activeModelName?: string;
+  activeThinkingMode?: "none" | "toggle" | "always";
+  thinkingEnabled?: boolean;
+  smallerLocalModel?: string | null;
+  cloudConfigured?: boolean;
   onCancel?: () => void;
+  onSwitchSmallerModel?: () => void;
+  onSwitchCloud?: () => void;
+  onRetryWithoutThinking?: () => void;
 }
 
 /**
- * 统一执行时间线（合并原独立工具卡片与「开发者 · 运行记录」）：
- * - 运行中：单条实时状态 + 计时秒表 + 取消按钮 + 正在执行的工具行
- * - 完成后：单行可展开摘要（结果动作 · 耗时 · 模型），点开看参数/返回与端云明细
+ * 统一执行时间线（合并原独立工具卡片、深度思考流与「开发者 · 运行记录」）：
+ * - 运行中：实时状态 + 灰字流式思考区 + 计时秒表 + 取消按钮 + 超时给台阶
+ * - 完成后：单行可展开摘要（结果动作 · 耗时 · 模型），点开看思考过程、工具参数/返回与端云明细
  */
 export function RunTimeline({
   toolCalls = [],
   meta,
+  thinking = "",
+  hasContent = false,
   sourceCount = 0,
   running = false,
+  activeModelMode,
+  activeModelName,
+  activeThinkingMode = "none",
+  thinkingEnabled = false,
+  smallerLocalModel = null,
+  cloudConfigured = false,
   onCancel,
+  onSwitchSmallerModel,
+  onSwitchCloud,
+  onRetryWithoutThinking,
 }: RunTimelineProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [manualExpanded, setManualExpanded] = useState<boolean | null>(null);
+  const thinkBoxRef = useRef<HTMLDivElement | null>(null);
 
   const hasTools = toolCalls.length > 0;
+  const hasThinking = thinking.trim().length > 0;
   const runningTool = [...toolCalls].reverse().find((t) => t.status === "running");
   const isActive = running || Boolean(runningTool);
   const liveMs = useLiveSeconds(isActive);
 
-  if (!isActive && !hasTools && !meta && sourceCount === 0) return null;
+  // 正在输出思考且正文尚未开始时自动展开灰字思考区；正文开始或结束后恢复收拢（用户手动点过则以手动为准）
+  const autoExpandThinking = running && hasThinking && !hasContent;
+  const expanded = manualExpanded ?? autoExpandThinking;
 
-  const isCloud = meta?.model_mode === "cloud";
+  useEffect(() => {
+    if (autoExpandThinking && thinkBoxRef.current) {
+      thinkBoxRef.current.scrollTop = thinkBoxRef.current.scrollHeight;
+    }
+  }, [thinking, autoExpandThinking]);
+
+  if (!isActive && !hasTools && !hasThinking && !meta && sourceCount === 0) {
+    return null;
+  }
+
+  const effectiveMode = meta?.model_mode ?? activeModelMode;
+  const isCloud = effectiveMode === "cloud";
+
+  // 慢响应主动给台阶：本机无任何输出 >= 8s，或仅思考未出正文 >= 18s
+  const showNoOutputNudge =
+    isActive && !isCloud && !runningTool && !hasThinking && !hasContent && liveMs >= 8000;
+  const showLongThinkingNudge =
+    isActive && !isCloud && !runningTool && hasThinking && !hasContent && liveMs >= 18000;
+  const showSlowNudge = showNoOutputNudge || showLongThinkingNudge;
+  const canDisableThinking = activeThinkingMode === "toggle" && thinkingEnabled && Boolean(onRetryWithoutThinking);
+  const canOfferNudgeActions =
+    Boolean(smallerLocalModel && onSwitchSmallerModel) ||
+    Boolean(cloudConfigured && onSwitchCloud) ||
+    canDisableThinking;
 
   // 生成一句简洁中文叙事标题
   const summaryTitle = (() => {
@@ -205,9 +256,21 @@ export function RunTimeline({
       return getToolDisplayMeta(runningTool.tool).running;
     }
     if (running) {
-      return sourceCount > 0
-        ? `已匹配 ${sourceCount} 段本机引用，正在生成回复`
-        : "正在思考与组织回复";
+      if (hasThinking && !hasContent) {
+        return `正在深度思考（已思考 ${thinking.trim().length} 字）`;
+      }
+      if (hasContent) {
+        return hasThinking
+          ? `已完成深度思考（${thinking.trim().length} 字），正在输出回复`
+          : "正在流式输出回复";
+      }
+      if (sourceCount > 0) {
+        return `已匹配 ${sourceCount} 段本机引用，正在生成回复`;
+      }
+      if (!isCloud && liveMs >= 3000) {
+        return `正在等待本机模型${activeModelName ? ` ${activeModelName}` : ""} 响应`;
+      }
+      return "正在思考与组织回复";
     }
     if (hasTools) {
       const uniqueDone = Array.from(
@@ -219,6 +282,9 @@ export function RunTimeline({
           : uniqueDone[0];
       }
       return `已执行 ${toolCalls.length} 项工具（${uniqueDone.slice(0, 2).join("、")}）`;
+    }
+    if (hasThinking) {
+      return `已完成深度思考（${thinking.trim().length} 字）`;
     }
     if (sourceCount > 0) {
       return `已检索 ${sourceCount} 段本机文档`;
@@ -238,7 +304,7 @@ export function RunTimeline({
       <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
         <button
           type="button"
-          onClick={() => setExpanded((v) => !v)}
+          onClick={() => setManualExpanded((v) => !(v ?? autoExpandThinking))}
           className="flex min-w-0 flex-1 items-center gap-2 text-left text-[12px] text-text-secondary transition-colors hover:text-text-primary"
         >
           <span className="shrink-0 text-text-muted">
@@ -299,9 +365,76 @@ export function RunTimeline({
         </div>
       )}
 
-      {/* 展开后展示完整工具参数/结果与端云运行元数据 */}
+      {/* 慢响应主动给台阶：不等用户干瞪眼取消 */}
+      {showSlowNudge && canOfferNudgeActions && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-[#fffbeb]/80 px-3 py-2 text-[11.5px] text-[#92400e] dark:bg-[#451a03]/30 dark:text-[#fcd34d]">
+          <span>
+            {showNoOutputNudge
+              ? `本机模型响应较慢（已等 ${Math.floor(liveMs / 1000)}s 尚无输出），可切换更快方案：`
+              : "深度思考耗时较长，若只需快速回复可切换："}
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {canDisableThinking && (
+              <button
+                type="button"
+                onClick={onRetryWithoutThinking}
+                className="inline-flex items-center gap-1 rounded-[6px] border border-[#f59e0b]/40 bg-canvas px-2 py-0.5 text-[11px] font-medium text-text-primary transition-colors hover:bg-surface"
+              >
+                <Zap className="h-3 w-3 text-[#d97706]" />
+                <span>关闭思考重试</span>
+              </button>
+            )}
+            {smallerLocalModel && onSwitchSmallerModel && (
+              <button
+                type="button"
+                onClick={onSwitchSmallerModel}
+                className="inline-flex items-center gap-1 rounded-[6px] border border-[#f59e0b]/40 bg-canvas px-2 py-0.5 text-[11px] font-medium text-text-primary transition-colors hover:bg-surface"
+              >
+                <Cpu className="h-3 w-3 text-[#16a34a]" />
+                <span>换 {smallerLocalModel}</span>
+              </button>
+            )}
+            {cloudConfigured && onSwitchCloud && (
+              <button
+                type="button"
+                onClick={onSwitchCloud}
+                className="inline-flex items-center gap-1 rounded-[6px] border border-[#f59e0b]/40 bg-canvas px-2 py-0.5 text-[11px] font-medium text-text-primary transition-colors hover:bg-surface"
+              >
+                <Cloud className="h-3 w-3 text-[#d97706]" />
+                <span>切云端重试</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 展开后展示灰字流式思考过程、完整工具参数/结果与端云运行元数据 */}
       {expanded && (
         <div className="space-y-2.5 border-t border-border/70 bg-canvas px-3 py-2.5 text-xs">
+          {hasThinking ? (
+            <div className="rounded-[8px] border border-border/60 bg-surface/40 px-3 py-2">
+              <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-text-muted">
+                <Lightbulb className="h-3 w-3 shrink-0" />
+                <span>思考过程</span>
+              </div>
+              <div
+                ref={thinkBoxRef}
+                className="max-h-52 overflow-y-auto whitespace-pre-wrap break-words text-[12px] leading-relaxed text-text-muted"
+              >
+                {thinking}
+              </div>
+            </div>
+          ) : (
+            isActive &&
+            !hasTools && (
+              <div className="text-[11.5px] text-text-muted">
+                {isCloud
+                  ? "正在等待云端模型返回首字…"
+                  : `正在等待本机模型${activeModelName ? ` ${activeModelName}` : ""} 加载并输出首字（首次冷启动约需 2~5 秒）…`}
+              </div>
+            )
+          )}
+
           {hasTools && (
             <div className="flex flex-col items-start gap-2">
               {toolCalls.map((call, idx) => {
@@ -343,8 +476,11 @@ export function RunTimeline({
                   {meta.endpoint}
                 </span>
               )}
+              {typeof meta.first_token_ms === "number" && (
+                <span className="tnum">首字 {formatDuration(meta.first_token_ms)}</span>
+              )}
               {typeof meta.elapsed_ms === "number" && (
-                <span className="tnum">总耗时 {meta.elapsed_ms} ms</span>
+                <span className="tnum">总耗时 {formatDuration(meta.elapsed_ms)}</span>
               )}
               {sourceCount > 0 && <span>{sourceCount} 段本机引用</span>}
               <span className="text-text-muted">

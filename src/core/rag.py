@@ -254,6 +254,7 @@ class RAGEngine:
         top_k: int | None = None,
         min_score: float | None = None,
         selected_sources: list[dict[str, Any]] | None = None,
+        enable_thinking: bool = False,
     ) -> AsyncIterator[dict[str, Any]]:
         """异步流式 RAG：先发 sources 事件，再逐块发 token 事件。"""
         if selected_sources is not None:
@@ -296,8 +297,12 @@ class RAGEngine:
 
 回答:
 """
-        llm = LLMManager().get_active_chat_model()
+        llm = LLMManager().get_active_chat_model(enable_thinking=enable_thinking)
         async for chunk in llm.astream(prompt):
+            additional = getattr(chunk, "additional_kwargs", None) or {}
+            thinking = additional.get("reasoning_content")
+            if isinstance(thinking, str) and thinking:
+                yield {"type": "thinking", "content": thinking}
             content = chunk.content if isinstance(chunk.content, str) else ""
             if content:
                 yield {"type": "token", "content": content}

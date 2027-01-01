@@ -34,6 +34,8 @@ export interface RunMeta {
   model_mode?: "local" | "cloud" | string;
   endpoint?: string;
   elapsed_ms?: number;
+  first_token_ms?: number | null;
+  enable_thinking?: boolean;
   mode?: "rag" | "agent" | string;
 }
 
@@ -42,6 +44,7 @@ export interface ChatMessage {
   session_id: string;
   role: "user" | "assistant";
   content: string;
+  thinking?: string;
   sources?: SourceReference[];
   tool_calls?: ToolCallRecord[];
   meta?: RunMeta;
@@ -49,6 +52,7 @@ export interface ChatMessage {
 }
 
 export type StreamEvent =
+  | { type: "thinking"; content: string }
   | { type: "token"; content: string }
   | { type: "tool_start"; tool: string; input: unknown }
   | { type: "tool_end"; tool: string; output: string }
@@ -116,6 +120,8 @@ export async function streamChat(
     selected_sources?: SourceReference[];
     web_attachments?: WebAttachmentPayload[];
     auto_web_fetch?: boolean;
+    enable_thinking?: boolean;
+    retry?: boolean;
   },
   onEvent: (event: StreamEvent) => void,
   signal?: AbortSignal,

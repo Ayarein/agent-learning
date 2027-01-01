@@ -20,17 +20,17 @@ SYSTEM_PROMPT = (
     "若对话中已有文案/邮件草稿且用户要求润色、精简或修改，直接基于原文修改即可，无需重复调用生成工具。"
 )
 
-# 全局单例缓存：避免每次 HTTP 请求重复编译 Agent 图
-_chat_agent = None
+# 全局双槽单例缓存：按 enable_thinking (False / True) 分别缓存编译好的 Agent 图
+_chat_agents: dict[bool, Any] = {}
 
 
-def get_chat_agent():
-    """获取全局唯一的对话 Agent 单例。"""
-    global _chat_agent
-    if _chat_agent is not None:
-        return _chat_agent
+def get_chat_agent(enable_thinking: bool = False):
+    """按思考开关缓存对话 Agent 实例（最多 2 槽：False / True）。"""
+    key = bool(enable_thinking)
+    if key in _chat_agents:
+        return _chat_agents[key]
 
-    llm = LLMManager().get_active_chat_model()
+    llm = LLMManager().get_active_chat_model(enable_thinking=key)
 
     tools = [
         check_disk_usage,
@@ -39,32 +39,35 @@ def get_chat_agent():
         check_device_status,
     ]
 
-    # 洋葱模型：PII 脱敏放最外层，记忆窗口居中，工具异常兜底包在工具外
+    # 洋葱模型：PII脱敏放最外层，记忆窗口居中，工具异常兜底包在工具外
     middlewares = [
         *get_pii_middlewares(apply_to_output=True, block_api_key=True),
         MessageWindowMiddleware(window_size=10),
         handle_tool_errors,
     ]
 
-    # 移除 checkpointer，改由外部（SQLite messages 表）作为单一数据源传入历史消息
-    _chat_agent = create_agent(
+    # 移除checkpointer，改由外部messages表作为单一数据源传入历史消息
+    agent = create_agent(
         model=llm,
         tools=tools,
         middleware=middlewares,
         system_prompt=SYSTEM_PROMPT,
     )
-    return _chat_agent
+    _chat_agents[key] = agent
+    return agent
 
 
 def reset_chat_agent() -> None:
     """清空单例缓存，供 Phase 3 切换模型配置后重新构建 Agent。"""
-    global _chat_agent
-    _chat_agent = None
+    _chat_agents.clear()
 
 
-async def stream_agent_events(messages: list[dict[str, Any]]) -> AsyncIterator[dict[str, Any]]:
+async def stream_agent_events(
+    messages: list[dict[str, Any]],
+    enable_thinking: bool = False,
+) -> AsyncIterator[dict[str, Any]]:
     """执行 Agent 并将 LangChain 原始事件翻译为统一的事件字典。"""
-    agent = get_chat_agent()
+    agent = get_chat_agent(enable_thinking=enable_thinking)
 
     async for event in agent.astream_events({"messages": messages}, version="v2"):
         kind = event.get("event")
@@ -75,8 +78,11 @@ async def stream_agent_events(messages: list[dict[str, Any]]) -> AsyncIterator[d
             if event.get("metadata", {}).get("langgraph_node") == "tools":
                 continue
             chunk = data.get("chunk")
+            additional = getattr(chunk, "additional_kwargs", None) or {}
+            thinking = additional.get("reasoning_content")
+            if isinstance(thinking, str) and thinking:
+                yield {"type": "thinking", "content": thinking}
             text = getattr(chunk, "content", "")
-            # 只透出非空字符串（过滤 qwen3 思考阶段的空块）
             if isinstance(text, str) and text:
                 yield {"type": "token", "content": text}
 

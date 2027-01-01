@@ -102,6 +102,7 @@ export function ChatPage({
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [webModalOpen, setWebModalOpen] = useState(false);
   const [autoWebFetch, setAutoWebFetch] = useState(false);
+  const [enableThinking, setEnableThinking] = useState(false);
   const [trayFileCount, setTrayFileCount] = useState(0);
   const [liveStageLabel, setLiveStageLabel] = useState("正在思考…");
 
@@ -142,6 +143,33 @@ export function ChatPage({
   }, [selectedKbId]);
 
   const isCloudMode = health?.model_mode === "cloud";
+  const activeThinkingMode = isCloudMode
+    ? "none"
+    : (health?.active_thinking_mode ?? "none");
+  const effectiveEnableThinking =
+    activeThinkingMode === "always" ? true : enableThinking;
+
+  // 若当前本机模型较重或为强制思考型，挑一个更轻/支持关思考的本机模型作为慢响应台阶
+  const smallerLocalModel = useMemo(() => {
+    if (isCloudMode) return null;
+    const list = health?.chat_models ?? [];
+    const activeName = health?.local_chat_model || health?.active_chat_model || "";
+    const current = list.find((m) => m.name === activeName);
+    const currentSize = current?.size_gb ?? Number.POSITIVE_INFINITY;
+    const candidates = list
+      .filter((m) => m.name !== activeName)
+      .filter(
+        (m) =>
+          (typeof m.size_gb === "number" && m.size_gb < currentSize) ||
+          (current?.thinking_mode === "always" && m.thinking_mode !== "always"),
+      )
+      .sort(
+        (a, b) =>
+          (a.size_gb ?? Number.POSITIVE_INFINITY) -
+          (b.size_gb ?? Number.POSITIVE_INFINITY),
+      );
+    return candidates[0]?.name ?? null;
+  }, [health, isCloudMode]);
 
   const showToast = useCallback((type: "success" | "error", text: string) => {
     setBannerToast({ type, text });
@@ -366,6 +394,8 @@ export function ChatPage({
         approvedSources?: SourceReference[];
         webAttachments?: WebAttachmentPayload[];
         autoWeb?: boolean;
+        enableThinking?: boolean;
+        retry?: boolean;
       },
     ) => {
       const activeKbId = selectedKbIdRef.current ?? activeProject?.kb_id ?? null;
@@ -386,25 +416,36 @@ export function ChatPage({
       const now = new Date().toISOString();
       const tempUserId = `temp-u-${Date.now()}`;
       const tempAsstId = `temp-a-${Date.now()}`;
+      const isRetry = Boolean(options?.retry);
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: tempUserId,
-          session_id: sessionId!,
-          role: "user",
-          content: question,
-          created_at: now,
-        },
-        {
+      setMessages((prev) => {
+        const base =
+          isRetry && prev.length > 0 && prev[prev.length - 1].role === "assistant"
+            ? prev.slice(0, -1)
+            : prev;
+        const nextAsst: ChatMessage = {
           id: tempAsstId,
           session_id: sessionId!,
           role: "assistant",
           content: "",
           tool_calls: [],
           created_at: now,
-        },
-      ]);
+        };
+        if (isRetry) {
+          return [...base, nextAsst];
+        }
+        return [
+          ...base,
+          {
+            id: tempUserId,
+            session_id: sessionId!,
+            role: "user",
+            content: question,
+            created_at: now,
+          },
+          nextAsst,
+        ];
+      });
       setStreaming(true);
       setLiveStageLabel(
         activeKbId
@@ -430,6 +471,9 @@ export function ChatPage({
               ? { web_attachments: options.webAttachments }
               : {}),
             auto_web_fetch: options?.autoWeb ?? autoWebFetch,
+            enable_thinking:
+              options?.enableThinking ?? effectiveEnableThinking,
+            ...(isRetry ? { retry: true } : {}),
           },
           (event) => {
             if (event.type === "tool_start") {
@@ -442,12 +486,17 @@ export function ChatPage({
                   ? `已匹配 ${event.sources.length} 段引用，正在生成回复…`
                   : "正在生成回复…",
               );
+            } else if (event.type === "thinking") {
+              setLiveStageLabel("正在深度思考…");
             } else if (event.type === "token") {
               setLiveStageLabel("正在流式输出…");
             }
             setMessages((prev) =>
               prev.map((m) => {
                 if (m.id !== tempAsstId) return m;
+                if (event.type === "thinking") {
+                  return { ...m, thinking: (m.thinking ?? "") + event.content };
+                }
                 if (event.type === "token") {
                   return { ...m, content: m.content + event.content };
                 }
@@ -530,6 +579,7 @@ export function ChatPage({
       activeProject?.kb_id,
       activeSessionId,
       autoWebFetch,
+      effectiveEnableThinking,
       onSessionCreated,
       onSessionsChanged,
     ],
@@ -636,6 +686,48 @@ export function ChatPage({
     }
   };
 
+  /** 慢响应台阶：中断当前等待、清掉空占位并按新策略立即重发上一问 */
+  const handleSlowRecovery = async (
+    action: "smaller" | "cloud" | "no_think",
+  ) => {
+    const lastUser = [...messages].reverse().find((m) => m.role === "user");
+    handleStop();
+    setMessages((prev) => {
+      const last = prev[prev.length - 1];
+      if (last && last.role === "assistant" && !last.content.trim()) {
+        return prev.slice(0, -1);
+      }
+      return prev;
+    });
+
+    if (action === "smaller" && smallerLocalModel && onSwitchModel) {
+      setEnableThinking(false);
+      await onSwitchModel({ model_mode: "local", chat_model: smallerLocalModel });
+      showToast("success", `已切换本机轻量模型 ${smallerLocalModel}，正在重试`);
+      if (lastUser) {
+        void executeSend(lastUser.content, { enableThinking: false, retry: true });
+      }
+      return;
+    }
+
+    if (action === "cloud" && onSwitchModel) {
+      await onSwitchModel({ model_mode: "cloud" });
+      showToast("success", "已切换至云端模型，正在重试");
+      if (lastUser) {
+        void executeSend(lastUser.content, { enableThinking: false, retry: true });
+      }
+      return;
+    }
+
+    if (action === "no_think") {
+      setEnableThinking(false);
+      showToast("success", "已关闭深度思考，正在快速重试");
+      if (lastUser) {
+        void executeSend(lastUser.content, { enableThinking: false, retry: true });
+      }
+    }
+  };
+
   const openCitation = (sources: SourceReference[], index: number) => {
     setDrawerState({ open: true, sources, activeIndex: index });
   };
@@ -681,6 +773,9 @@ export function ChatPage({
         onRequestWebFetch={() => setWebModalOpen(true)}
         autoWebFetch={autoWebFetch}
         onAutoWebFetchChange={setAutoWebFetch}
+        thinkingMode={activeThinkingMode}
+        enableThinking={effectiveEnableThinking}
+        onEnableThinkingChange={setEnableThinking}
         busy={streaming || preparingCloudPreview}
         onAttach={handleTrayAttach}
         onSend={handleTraySend}
@@ -883,13 +978,34 @@ export function ChatPage({
                           </div>
                         ) : (
                           <div>
-                            {/* 统一单条状态时间线（运行中带实时秒表与取消；完成后单行收拢，点开看参数/返回与端云信息） */}
+                            {/* 统一单条状态时间线（运行中带灰字思考流、实时秒表、取消与慢响应台阶；完成后单行收拢） */}
                             <RunTimeline
                               toolCalls={toolCalls}
                               meta={msg.meta}
+                              thinking={msg.thinking}
+                              hasContent={Boolean(msg.content)}
                               sourceCount={sources.length}
                               running={streaming && isLastAssistant}
+                              activeModelMode={health?.model_mode}
+                              activeModelName={activeModelActor}
+                              activeThinkingMode={activeThinkingMode}
+                              thinkingEnabled={effectiveEnableThinking}
+                              smallerLocalModel={smallerLocalModel}
+                              cloudConfigured={Boolean(health?.cloud_model?.trim())}
                               onCancel={handleStop}
+                              onSwitchSmallerModel={
+                                smallerLocalModel && onSwitchModel
+                                  ? () => void handleSlowRecovery("smaller")
+                                  : undefined
+                              }
+                              onSwitchCloud={
+                                health?.cloud_model?.trim() && onSwitchModel
+                                  ? () => void handleSlowRecovery("cloud")
+                                  : undefined
+                              }
+                              onRetryWithoutThinking={() =>
+                                void handleSlowRecovery("no_think")
+                              }
                             />
 
                             {msg.content ? (

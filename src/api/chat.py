@@ -43,6 +43,8 @@ class ChatRequest(BaseModel):
     selected_sources: list[dict[str, Any]] | None = None
     web_attachments: list[WebAttachmentItem] | None = None
     auto_web_fetch: bool = False
+    enable_thinking: bool = False
+    retry: bool = False
 
 
 def _sse(payload: dict[str, Any]) -> str:
@@ -131,12 +133,19 @@ async def chat(body: ChatRequest):
     if effective_kb_id is not None and kb_repo.get_kb(effective_kb_id) is None:
         raise HTTPException(status_code=404, detail="知识库不存在")
 
-    # 1.先落库用户消息（确保异常不丢提问，且后续拉历史自动包含本轮）
-    session_repo.add_message(
-        session_id=body.session_id,
-        role="user",
-        content=question,
-    )
+    # 1.先落库用户消息（确保异常不丢提问）；慢响应重试若末尾已是同条用户消息则直接复用，避免重复落库
+    skip_user_insert = False
+    if body.retry:
+        tail = session_repo.list_messages(body.session_id, limit=1)
+        if tail and tail[-1]["role"] == "user" and tail[-1]["content"] == question:
+            skip_user_insert = True
+
+    if not skip_user_insert:
+        session_repo.add_message(
+            session_id=body.session_id,
+            role="user",
+            content=question,
+        )
 
     # 2.若仍为默认标题，顺手用问题前20字自动命名
     if session["title"] == "新对话":
@@ -156,6 +165,7 @@ async def chat(body: ChatRequest):
         tokens: list[str] = []
         tool_calls: list[dict[str, Any]] = []
         sources: list[dict[str, Any]] = []
+        first_visible_ms: int | None = None
 
         try:
             # 收集本次附加网页 + （开启开关时）自动抓取消息中的公开 URL
@@ -235,12 +245,16 @@ async def chat(body: ChatRequest):
                     effective_kb_id,
                     history=history[:-1],
                     selected_sources=body.selected_sources,
+                    enable_thinking=body.enable_thinking,
                 )
             else:
                 if web_sources:
                     sources = web_sources
                     yield _sse({"type": "sources", "sources": sources})
-                stream = stream_agent_events(effective_history)
+                stream = stream_agent_events(
+                    effective_history,
+                    enable_thinking=body.enable_thinking,
+                )
 
             async for event in stream:
                 if event.get("type") == "sources" and web_sources:
@@ -248,9 +262,13 @@ async def chat(body: ChatRequest):
                     sources = merged_sources
                     yield _sse({"type": "sources", "sources": merged_sources})
                     continue
-                yield _sse(event)
 
                 etype = event.get("type")
+                if etype in ("token", "thinking") and first_visible_ms is None:
+                    first_visible_ms = int((time.perf_counter() - t0) * 1000)
+
+                yield _sse(event)
+
                 if etype == "token":
                     tokens.append(event.get("content", ""))
                 elif etype == "sources":
@@ -294,6 +312,8 @@ async def chat(body: ChatRequest):
                         "model_mode": model_mode,
                         "endpoint": endpoint,
                         "elapsed_ms": elapsed_ms,
+                        "first_token_ms": first_visible_ms,
+                        "enable_thinking": body.enable_thinking,
                         "mode": "rag" if effective_kb_id else "agent",
                     },
                 }
